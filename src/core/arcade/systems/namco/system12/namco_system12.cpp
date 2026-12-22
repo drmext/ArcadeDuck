@@ -3591,8 +3591,14 @@ std::optional<LoadedContent> LoadSystem12Content(const char* archive_path,
     const std::string chd_sha1_string = SHA1Digest::DigestToString(chd_sha1);
     if (!StringUtil::EqualNoCase(chd_sha1_string, cdrom->sha1))
     {
-      Error::SetStringFmt(error, "Namco System 12 CDXA CHD '{}' SHA-1 mismatch.", content.cdxa_cdrom_path);
-      return std::nullopt;
+      if (!Arcade::IgnoreCHDSHA1Mismatch(game.id))
+      {
+        Error::SetStringFmt(error, "Namco System 12 CDXA CHD '{}' SHA-1 mismatch.", content.cdxa_cdrom_path);
+        return std::nullopt;
+      }
+
+      WARNING_LOG("Namco System 12 CDXA CHD '{}' SHA-1 mismatch ignored. Got: {} Expected: {}",
+                  content.cdxa_cdrom_path, chd_sha1_string, cdrom->sha1);
     }
 
     INFO_LOG("System12 CDXA media validated set='{}' path='{}' sha1={}", game.id, content.cdxa_cdrom_path,

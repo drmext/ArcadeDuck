@@ -207,6 +207,37 @@ void GetValues(std::span<const std::string_view> names, std::span<s32> values)
   }
 }
 
+s32 FindIndex(std::string_view name)
+{
+  std::lock_guard<std::mutex> lock(s_mutex);
+  for (size_t i = 0; i < s_outputs.size(); i++)
+  {
+    if (s_outputs[i].name == name)
+      return static_cast<s32>(i);
+  }
+  return -1;
+}
+
+void GetValuesAt(std::span<const s32> indices, std::span<s32> values)
+{
+  std::lock_guard<std::mutex> lock(s_mutex);
+  for (size_t i = 0; i < std::min(indices.size(), values.size()); i++)
+  {
+    const s32 index = indices[i];
+    if (index >= 0 && static_cast<size_t>(index) < s_outputs.size())
+      values[i] = s_outputs[static_cast<size_t>(index)].value;
+    else
+      values[i] = 0;
+  }
+}
+
+bool HasName(std::string_view name)
+{
+  std::lock_guard<std::mutex> lock(s_mutex);
+  return std::find_if(s_outputs.begin(), s_outputs.end(),
+                      [name](const OutputState& state) { return state.name == name; }) != s_outputs.end();
+}
+
 void ClearValues()
 {
   std::lock_guard<std::mutex> lock(s_mutex);

@@ -3,8 +3,12 @@
 
 #pragma once
 #include "input_source.h"
+#include <atomic>
+#include <linux/input.h>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 struct udev;
@@ -67,15 +71,34 @@ private:
   static std::vector<DeviceInfo> EnumerateEvdevMice(struct udev* udev);
   static bool OpenMouse(MouseState& mouse, const std::string& devnode);
 
+  struct QueuedEvent
+  {
+    std::string identifier;
+    u64 timestamp;
+    struct input_event event;
+  };
+
   std::optional<u32> GetButtonDeviceIndex(std::string_view identifier);
   std::string GetButtonDeviceName(u32 index) const;
   bool OpenDevices();
   void CloseDevices();
-  bool ProcessDeviceEvents(MouseState& mouse);
+  bool StartInputThread();
+  void StopInputThread();
+  void WakeInputThread();
+  void InputThreadMain();
+  void DrainDeviceEvents(MouseState& mouse);
+  void ApplyQueuedEvent(MouseState& mouse, const struct input_event& ev);
   void FlushMotion(MouseState& mouse);
 
   struct udev* m_udev = nullptr;
   struct udev_monitor* m_monitor = nullptr;
+  int m_wake_fd = -1;
+  std::atomic<bool> m_input_thread_stop{false};
+  std::atomic<bool> m_device_reload_pending{false};
+  std::thread m_input_thread;
+  std::mutex m_device_mutex;
+  std::mutex m_queue_mutex;
+  std::vector<QueuedEvent> m_queued_events;
 
   // Retain disconnected identities so their bindings cannot move to another mouse.
   std::vector<std::string> m_button_devices;

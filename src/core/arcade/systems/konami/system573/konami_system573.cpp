@@ -5541,6 +5541,21 @@ bool GameHasMemoryCardReader(const Arcade::Database::GameDefinition& game)
   return false;
 }
 
+bool GameHasDigitalIO(const Arcade::Database::GameDefinition& game)
+{
+  const std::string* sub_boards = FindGameProperty(game, "subBoards");
+  if (!sub_boards)
+    return false;
+
+  for (const std::string_view token : StringUtil::SplitString(*sub_boards, ',', true))
+  {
+    const SubBoardDescriptor* descriptor = FindSubBoard(token);
+    if (descriptor && descriptor->board == SubBoard::DigitalIO)
+      return true;
+  }
+  return false;
+}
+
 bool HasMemoryCardReader()
 {
   return s_runtime.has_value() && s_runtime->memory_card_reader;

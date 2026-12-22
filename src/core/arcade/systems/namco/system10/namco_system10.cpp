@@ -2685,10 +2685,17 @@ std::optional<MemNLoadedContent> LoadMemNContent(const char* archive_path, const
     std::array<u8, SHA1Digest::DIGEST_SIZE> chd_sha1;
     if (!CDImage::GetCHDImageSHA1(content.cdrom_path.c_str(), &chd_sha1, error))
       return std::nullopt;
-    if (!StringUtil::EqualNoCase(SHA1Digest::DigestToString(chd_sha1), cdrom->sha1))
+    const std::string chd_sha1_string = SHA1Digest::DigestToString(chd_sha1);
+    if (!StringUtil::EqualNoCase(chd_sha1_string, cdrom->sha1))
     {
-      Error::SetStringFmt(error, "Namco System 10 CD-ROM CHD '{}' SHA-1 mismatch.", content.cdrom_path);
-      return std::nullopt;
+      if (!Arcade::IgnoreCHDSHA1Mismatch(game.id))
+      {
+        Error::SetStringFmt(error, "Namco System 10 CD-ROM CHD '{}' SHA-1 mismatch.", content.cdrom_path);
+        return std::nullopt;
+      }
+
+      WARNING_LOG("Namco System 10 CD-ROM CHD '{}' SHA-1 mismatch ignored. Got: {} Expected: {}", content.cdrom_path,
+                  chd_sha1_string, cdrom->sha1);
     }
   }
 

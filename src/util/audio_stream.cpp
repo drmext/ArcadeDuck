@@ -110,6 +110,10 @@ std::vector<AudioStream::DeviceInfo> AudioStream::GetOutputDevices(AudioBackend 
       // The exclusive stream opens endpoints by the identifiers Cubeb's WASAPI driver reports.
       ret = GetCubebOutputDevices("wasapi", sample_rate);
       break;
+
+    case AudioBackend::ASIO:
+      ret = GetASIOOutputDevices();
+      break;
 #endif
 
     default:
@@ -134,6 +138,9 @@ std::unique_ptr<AudioStream> AudioStream::CreateStream(AudioBackend backend, u32
 #ifdef _WIN32
     case AudioBackend::WASAPIExclusive:
       return CreateWASAPIExclusiveAudioStream(sample_rate, parameters, device_name, error);
+
+    case AudioBackend::ASIO:
+      return CreateASIOAudioStream(sample_rate, parameters, device_name, error);
 #endif
 
     case AudioBackend::Null:
@@ -167,12 +174,14 @@ static constexpr const std::array s_backend_names = {
   "Cubeb",
   "SDL",
   "WASAPIExclusive",
+  "ASIO",
 };
 static constexpr const std::array s_backend_display_names = {
   TRANSLATE_NOOP("AudioStream", "Null (No Output)"),
   TRANSLATE_NOOP("AudioStream", "Cubeb"),
   TRANSLATE_NOOP("AudioStream", "SDL"),
   TRANSLATE_NOOP("AudioStream", "WASAPI Exclusive (Windows)"),
+  TRANSLATE_NOOP("AudioStream", "ASIO (Windows)"),
 };
 
 std::optional<AudioBackend> AudioStream::ParseBackendName(const char* str)

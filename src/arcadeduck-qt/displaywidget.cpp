@@ -417,7 +417,7 @@ bool DisplayWidget::event(QEvent* event)
         }
 #endif
 
-        if (!InputManager::IsUsingRawInput())
+        if (!InputManager::IsUsingRawInput() || FullscreenUI::HasActiveWindow())
         {
           if (dx != 0.0f)
             InputManager::UpdatePointerRelativeDelta(0, InputPointerAxis::X, dx);
@@ -433,7 +433,7 @@ bool DisplayWidget::event(QEvent* event)
     case QEvent::MouseButtonDblClick:
     case QEvent::MouseButtonRelease:
     {
-      if (!m_relative_mouse_enabled || !InputManager::IsUsingRawInput())
+      if (!m_relative_mouse_enabled || !InputManager::IsUsingRawInput() || FullscreenUI::HasActiveWindow())
       {
         const u32 button_index = CountTrailingZeros(static_cast<u32>(static_cast<const QMouseEvent*>(event)->button()));
         emit windowMouseButtonEvent(static_cast<int>(button_index), event->type() != QEvent::MouseButtonRelease);

@@ -8,6 +8,8 @@
 #include "settingswindow.h"
 #include "settingwidgetbinder.h"
 
+#include "core/arcade/arcade_database.h"
+#include "core/arcade/systems/konami/system573/konami_system573.h"
 #include "core/game_database.h"
 
 ConsoleSettingsWidget::ConsoleSettingsWidget(SettingsWindow* dialog, QWidget* parent)
@@ -28,6 +30,10 @@ ConsoleSettingsWidget::ConsoleSettingsWidget(SettingsWindow* dialog, QWidget* pa
 
   SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.disableAllEnhancements, "Main", "DisableAllEnhancements",
                                                false);
+  SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.ignoreCHDSHA1Mismatch, "Arcade", "IgnoreCHDSHA1Mismatch",
+                                               false);
+  SettingWidgetBinder::BindWidgetToIntSetting(sif, m_ui.digitalAudioOffsetMs, "ArcadeSystem573",
+                                              "DigitalAudioOffsetMs", 0);
 
   SettingWidgetBinder::BindWidgetToEnumSetting(sif, m_ui.cpuExecutionMode, "CPU", "ExecutionMode",
                                                &Settings::ParseCPUExecutionMode, &Settings::GetCPUExecutionModeName,
@@ -47,6 +53,23 @@ ConsoleSettingsWidget::ConsoleSettingsWidget(SettingsWindow* dialog, QWidget* pa
   dialog->registerWidgetHelp(m_ui.disableAllEnhancements, tr("Disable All Enhancements"), tr("Unchecked"),
                              tr("Disables all enhancement options, simulating the system as accurately as possible. "
                                 "Use to quickly determine whether an enhancement is responsible for game bugs."));
+  dialog->registerWidgetHelp(
+    m_ui.ignoreCHDSHA1Mismatch, tr("Ignore CHD SHA-1 Mismatch"), tr("Unchecked"),
+    tr("Boots games whose CHD SHA-1 does not match the database. Modified discs can start, but dumps are no longer "
+       "verified. Takes effect the next time a game starts."));
+  dialog->registerWidgetHelp(
+    m_ui.digitalAudioOffsetMs, tr("Digital Audio Offset"), tr("0 ms"),
+    tr("Offsets the System 573 digital I/O play counter used by rhythm games. Positive values delay the chart "
+       "relative to the song. Takes effect immediately."));
+
+  bool show_digital_audio_offset = true;
+  if (dialog->isPerGameSettings())
+  {
+    const Arcade::Database::GameDefinition* const game = Arcade::Database::GetGame(dialog->getGameSerial());
+    show_digital_audio_offset = game && KonamiSystem573::GameHasDigitalIO(*game);
+  }
+  m_ui.digitalAudioOffsetMsLabel->setVisible(show_digital_audio_offset);
+  m_ui.digitalAudioOffsetMs->setVisible(show_digital_audio_offset);
   dialog->registerWidgetHelp(
     m_ui.vsync, tr("Vertical Sync (VSync)"), tr("Unchecked"),
     tr("Synchronizes presentation of the console's frames to the host. Enabling may result in smoother animations, at "

@@ -35,6 +35,9 @@ enum class InputSourceType : u32
 #endif
   SDL,
   RawInput,
+#ifdef _WIN32
+  SMX,
+#endif
   Count,
 };
 
@@ -310,6 +313,9 @@ std::pair<float, float> UpdateRawPointerVirtualPosition(u32 index, float delta_x
 /// Returns true if anything was bound to this key, otherwise false.
 bool InvokeEvents(InputBindingKey key, float value, GenericInputBinding generic_key = GenericInputBinding::Unknown);
 
+/// Sets the host timestamp applied to the next raw button edge. Zero uses the current clock.
+void SetRawEventTimestamp(u64 timestamp);
+
 /// Clears internal state for any binds with a matching source/index.
 void ClearBindStateFromSource(InputBindingKey key);
 
@@ -342,6 +348,15 @@ void UpdateHostMouseMode();
 
 /// Returns true if the raw input source is being used.
 bool IsUsingRawInput();
+
+/// Returns true if Windows raw keyboard is feeding host Keyboard bindings.
+bool IsUsingRawKeyboard();
+
+/// Returns true if the StepManiaX SDK input source is active.
+bool IsUsingSMX();
+
+/// Marks whether the Windows raw keyboard source is active.
+void SetRawKeyboardActive(bool active);
 
 /// Updates InputManager's view of the window size, used for clamping raw input coordinates.
 void SetDisplayWindowSize(float width, float height);

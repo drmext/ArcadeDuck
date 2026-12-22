@@ -187,6 +187,39 @@
      </layout>
     </widget>
    </item>
+   <item row="4" column="0">
+    <widget class="QGroupBox" name="rawInputGroup">
+     <property name="title">
+      <string>Raw Input Source</string>
+     </property>
+     <layout class="QGridLayout" name="rawInputGridLayout">
+      <item row="0" column="0">
+       <widget class="QLabel" name="label_raw_input">
+        <property name="text">
+         <string>Raw Input keeps stable mouse and lightgun identities and drains HID edges off the frame pump. Raw keyboard skips the Qt key-event hop.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QCheckBox" name="enableRawInputSource">
+        <property name="text">
+         <string>Enable Windows Raw Input</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QCheckBox" name="enableRawKeyboard">
+        <property name="text">
+         <string>Enable Windows Raw Keyboard</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
    <item row="3" column="0">
     <widget class="QGroupBox" name="groupBox_5">
      <property name="title">
@@ -323,6 +356,29 @@
          </widget>
         </item>
        </layout>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item row="7" column="0">
+    <widget class="QGroupBox" name="smxGroup">
+     <property name="title">
+      <string>StepManiaX</string>
+     </property>
+     <layout class="QGridLayout" name="smxGridLayout">
+      <item row="0" column="0">
+       <widget class="QCheckBox" name="enableSMXSource">
+        <property name="text">
+         <string>Enable StepManiaX</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QCheckBox" name="enableSMXLights">
+        <property name="text">
+         <string>Enable Lights</string>
+        </property>
+       </widget>
       </item>
      </layout>
     </widget>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="..\msvc\vsprops\Configurations.props" />
+  <ItemGroup>
+    <ClInclude Include="common\asio.h" />
+    <ClInclude Include="common\asiosys.h" />
+    <ClInclude Include="common\iasiodrv.h" />
+    <ClInclude Include="host\asiodrivers.h" />
+    <ClInclude Include="host\ginclude.h" />
+    <ClInclude Include="host\pc\asiolist.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="common\asio.cpp" />
+    <ClCompile Include="host\asiodrivers.cpp" />
+    <ClCompile Include="host\pc\asiolist.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="LICENSE.txt" />
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{B7E4C2A1-9D3F-4E8A-A6C1-5F2B8D0E4A73}</ProjectGuid>
+  </PropertyGroup>
+  <Import Project="..\msvc\vsprops\StaticLibrary.props" />
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(ProjectDir)common;$(ProjectDir)host;$(ProjectDir)host\pc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <UndefinePreprocessorDefinitions>UNICODE;_UNICODE;%(UndefinePreprocessorDefinitions)</UndefinePreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup>
+    <Lib>
+      <AdditionalDependencies>ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Lib>
+  </ItemDefinitionGroup>
+  <Import Project="..\msvc\vsprops\Targets.props" />
+</Project>

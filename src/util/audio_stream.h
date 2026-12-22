@@ -29,6 +29,7 @@ enum class AudioBackend : u8
   Cubeb,
   SDL,
   WASAPIExclusive,
+  ASIO,
   Count
 };
 
@@ -252,6 +253,9 @@ private:
   static std::unique_ptr<AudioStream> CreateWASAPIExclusiveAudioStream(u32 sample_rate,
                                                                        const AudioStreamParameters& parameters,
                                                                        const char* device_name, Error* error);
+  static std::vector<DeviceInfo> GetASIOOutputDevices();
+  static std::unique_ptr<AudioStream> CreateASIOAudioStream(u32 sample_rate, const AudioStreamParameters& parameters,
+                                                            const char* device_name, Error* error);
 #endif
 
   ALWAYS_INLINE bool IsExpansionEnabled() const { return m_parameters.expansion_mode != AudioExpansionMode::Disabled; }

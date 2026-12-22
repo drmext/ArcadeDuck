@@ -1,7 +1,8 @@
 # Building ArcadeDuck on Windows
 
 ArcadeDuck builds on Windows x64 with Visual Studio. To build Linux binaries
-under WSL2, follow the [Linux build guide](BUILDING_LINUX.md) instead.
+under WSL2, follow the [Linux build guide](BUILDING_LINUX.md) instead. macOS
+builds are covered in the [macOS build guide](BUILDING_MAC.md).
 
 ## Requirements
 

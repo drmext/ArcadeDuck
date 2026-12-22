@@ -86,6 +86,7 @@
     <ClInclude Include="postprocessing_shader_fx.h" />
     <ClInclude Include="postprocessing_shader_glsl.h" />
     <ClInclude Include="sdl_input_source.h" />
+    <ClInclude Include="smx_input_source.h" />
     <ClInclude Include="shadergen.h" />
     <ClInclude Include="sockets.h" />
     <ClInclude Include="state_wrapper.h" />
@@ -186,6 +187,7 @@
     <ClCompile Include="postprocessing_shader_glsl.cpp" />
     <ClCompile Include="sdl_audio_stream.cpp" />
     <ClCompile Include="wasapi_exclusive_audio_stream.cpp" />
+    <ClCompile Include="asio_audio_stream.cpp" />
     <ClCompile Include="sdl_input_source.cpp" />
     <ClCompile Include="shadergen.cpp" />
     <ClCompile Include="page_fault_handler.cpp" />
@@ -199,6 +201,7 @@
     <ClCompile Include="vulkan_swap_chain.cpp" />
     <ClCompile Include="vulkan_texture.cpp" />
     <ClCompile Include="wav_writer.cpp" />
+    <ClCompile Include="smx_input_source.cpp" />
     <ClCompile Include="win32_raw_input_source.cpp" />
     <ClCompile Include="window_info.cpp" />
     <ClCompile Include="xinput_source.cpp" />
@@ -206,6 +209,12 @@
   <ItemGroup>
     <ProjectReference Include="..\..\dep\cubeb\cubeb.vcxproj">
       <Project>{72f9423c-91ee-4487-aac6-555ed6f61aa1}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\dep\asio\asio.vcxproj">
+      <Project>{b7e4c2a1-9d3f-4e8a-a6c1-5f2b8d0e4a73}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\dep\smx\smx.vcxproj">
+      <Project>{c8a1f4e2-6b39-4d17-9e50-2a7c8d1f5b64}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\dep\d3d12ma\d3d12ma.vcxproj">
       <Project>{f351c4d8-594a-4850-b77b-3c1249812cce}</Project>

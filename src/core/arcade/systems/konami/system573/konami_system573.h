@@ -343,6 +343,7 @@ void ApplyAmplifierEnable(s32* left, s32* right);
 // same names. Ejecting stores the card's writes first and keeps the card when they cannot be stored. These run on the
 // CPU thread and report their outcome on screen.
 [[nodiscard]] bool GameHasMemoryCardReader(const Arcade::Database::GameDefinition& game);
+[[nodiscard]] bool GameHasDigitalIO(const Arcade::Database::GameDefinition& game);
 [[nodiscard]] bool HasMemoryCardReader();
 // The file of the card in a port, if one is inserted.
 [[nodiscard]] std::optional<std::string> GetInsertedMemoryCard(u32 slot);

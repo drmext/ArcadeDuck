@@ -10,9 +10,18 @@ merge_binaries() {
   IFS="
 "
   pushd "$X86DIR"
-  for X86BIN in $(find . -type f \( -name '*.dylib' -o -name '*.a' -o -perm +111 \)); do
+  for X86BIN in $(find . -path '*/CMakeFiles/*' -prune -o -type f \( -name '*.dylib' -o -name '*.a' -o -perm +111 \) -print); do
     if file "$X86DIR/$X86BIN" | grep "Mach-O " >/dev/null; then
       ARMBIN="${ARMDIR}/${X86BIN}"
+      if [ ! -f "$ARMBIN" ]; then
+        continue
+      fi
+      XARCH=$(lipo -archs "$X86BIN")
+      AARCH=$(lipo -archs "$ARMBIN")
+      if [ "$XARCH" = "$AARCH" ]; then
+        echo "Skip $X86BIN (both $XARCH)"
+        continue
+      fi
       echo "Merge $ARMBIN to $X86BIN..."
       lipo -create "$X86BIN" "$ARMBIN" -o "$X86BIN"
     fi
@@ -20,12 +29,66 @@ merge_binaries() {
   popd
 }
 
+# Qt's install can leave tools, plugins, and libraries in the build tree.
+# Copy only files the prefix does not already have.
+qt_take_build() {
+  local builddir="$1"
+  if [ ! -d "$builddir" ]; then
+    return 0
+  fi
+  mkdir -p "$INSTALLDIR/bin" "$INSTALLDIR/lib" "$INSTALLDIR/libexec" "$INSTALLDIR/plugins" "$INSTALLDIR/lib/cmake"
+  # macOS cp -n exits 1 when the destination already exists.
+  if [ -d "$builddir/bin" ] && [ -n "$(ls -A "$builddir/bin")" ]; then
+    cp -an "$builddir/bin/." "$INSTALLDIR/bin/" || true
+  fi
+  if [ -d "$builddir/libexec" ] && [ -n "$(ls -A "$builddir/libexec")" ]; then
+    cp -an "$builddir/libexec/." "$INSTALLDIR/libexec/" || true
+  fi
+  if [ -d "$builddir/plugins" ] && [ -n "$(ls -A "$builddir/plugins")" ]; then
+    cp -an "$builddir/plugins/." "$INSTALLDIR/plugins/" || true
+  fi
+  if [ -d "$builddir/include" ] && [ -n "$(ls -A "$builddir/include")" ]; then
+    mkdir -p "$INSTALLDIR/include"
+    cp -an "$builddir/include/." "$INSTALLDIR/include/" || true
+  fi
+  if [ -d "$builddir/translations" ] && [ -n "$(ls -A "$builddir/translations")" ]; then
+    mkdir -p "$INSTALLDIR/translations"
+    cp -an "$builddir/translations/." "$INSTALLDIR/translations/" || true
+  fi
+  if [ -d "$builddir/lib/cmake" ]; then
+    cp -Rn "$builddir/lib/cmake/." "$INSTALLDIR/lib/cmake/" || true
+  fi
+  if ls "$builddir/lib"/libQt6*.dylib >/dev/null 2>&1; then
+    cp -an "$builddir/lib"/libQt6*.dylib "$INSTALLDIR/lib/" || true
+  fi
+}
+
+# Build-tree CMake files record absolute paths under deps-build. Point them at the prefix.
+qt_retarget_cmake() {
+  local from="$1"
+  local cmake_root="$INSTALLDIR/lib/cmake"
+  local matches
+  if [ ! -d "$cmake_root" ]; then
+    return 0
+  fi
+  matches=$(grep -RIl -F "$from" "$cmake_root" || true)
+  if [ -z "$matches" ]; then
+    return 0
+  fi
+  while IFS= read -r f; do
+    if [ -n "$f" ]; then
+      sed -i '' "s|$from|$INSTALLDIR|g" "$f"
+    fi
+  done <<< "$matches"
+}
+
 if [ "$#" -ne 1 ]; then
     echo "Syntax: $0 <output directory>"
     exit 1
 fi
 
-export MACOSX_DEPLOYMENT_TARGET=11.0
+export MACOSX_DEPLOYMENT_TARGET=12.0
+export CMAKE_POLICY_VERSION_MINIMUM=3.5
 
 NPROCS="$(getconf _NPROCESSORS_ONLN)"
 SCRIPTDIR=$(realpath $(dirname "${BASH_SOURCE[0]}"))
@@ -54,6 +117,7 @@ SPIRV_CROSS=vulkan-sdk-1.3.290.0
 
 mkdir -p deps-build
 cd deps-build
+DEPS_BUILD="$PWD"
 
 export PKG_CONFIG_PATH="$INSTALLDIR/lib/pkgconfig:$PKG_CONFIG_PATH"
 export LDFLAGS="-L$INSTALLDIR/lib $LDFLAGS"
@@ -102,14 +166,14 @@ curl -L \
 	-O "https://github.com/facebook/zstd/releases/download/v$ZSTD/zstd-$ZSTD.tar.gz" \
 	-O "https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz" \
 	-O "https://github.com/KhronosGroup/MoltenVK/archive/refs/tags/v$MOLTENVK.tar.gz" \
-	-O "https://download.qt.io/official_releases/qt/${QT%.*}/$QT/submodules/qtbase-everywhere-src-$QT.tar.xz" \
-	-O "https://download.qt.io/official_releases/qt/${QT%.*}/$QT/submodules/qtimageformats-everywhere-src-$QT.tar.xz" \
-	-O "https://download.qt.io/official_releases/qt/${QT%.*}/$QT/submodules/qtsvg-everywhere-src-$QT.tar.xz" \
-	-O "https://download.qt.io/official_releases/qt/${QT%.*}/$QT/submodules/qttools-everywhere-src-$QT.tar.xz" \
-	-O "https://download.qt.io/official_releases/qt/${QT%.*}/$QT/submodules/qttranslations-everywhere-src-$QT.tar.xz" \
+	-O "https://download.qt.io/archive/qt/${QT%.*}/$QT/submodules/qtbase-everywhere-src-$QT.tar.xz" \
+	-O "https://download.qt.io/archive/qt/${QT%.*}/$QT/submodules/qtimageformats-everywhere-src-$QT.tar.xz" \
+	-O "https://download.qt.io/archive/qt/${QT%.*}/$QT/submodules/qtsvg-everywhere-src-$QT.tar.xz" \
+	-O "https://download.qt.io/archive/qt/${QT%.*}/$QT/submodules/qttools-everywhere-src-$QT.tar.xz" \
+	-O "https://download.qt.io/archive/qt/${QT%.*}/$QT/submodules/qttranslations-everywhere-src-$QT.tar.xz" \
 	-o "cpuinfo-$CPUINFO.tar.gz" "https://github.com/stenzek/cpuinfo/archive/$CPUINFO.tar.gz" \
 	-o "discord-rpc-$DISCORD_RPC.tar.gz" "https://github.com/stenzek/discord-rpc/archive/$DISCORD_RPC.tar.gz" \
-	-o "lunasvg-$LUNASVG.tar.gz" "https://github.com/stenzek/lunasvg/archive/$LUNASVG.tar.gz" \
+	-o "lunasvg-$LUNASVG.tar.gz" "https://github.com/sammycage/lunasvg/archive/$LUNASVG.tar.gz" \
 	-o "shaderc-$SHADERC.tar.gz" "https://github.com/stenzek/shaderc/archive/$SHADERC.tar.gz" \
 	-o "soundtouch-$SOUNDTOUCH.tar.gz" "https://github.com/stenzek/soundtouch/archive/$SOUNDTOUCH.tar.gz"
 
@@ -248,8 +312,9 @@ echo "Installing MoltenVK..."
 rm -fr "MoltenVK-${MOLTENVK}"
 tar xf "v$MOLTENVK.tar.gz"
 cd "MoltenVK-${MOLTENVK}"
-./fetchDependencies --macos
-make macos
+find . -name project.pbxproj -print0 | xargs -0 sed -i '' 's/MACOSX_DEPLOYMENT_TARGET = 10.15;/MACOSX_DEPLOYMENT_TARGET = 12.0;/g'
+MACOSX_DEPLOYMENT_TARGET=12.0 ./fetchDependencies --macos
+MACOSX_DEPLOYMENT_TARGET=12.0 make macos
 cp Package/Latest/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib "$INSTALLDIR/lib/"
 cd ..
 
@@ -297,54 +362,61 @@ patch -u src/tools/macdeployqt/shared/shared.cpp <<EOF
      // Platforminputcontext plugins if QtGui is in use
 EOF
 
+sed -i '' 's/__yield();/asm volatile("yield" ::: "memory");/' src/corelib/thread/qyieldcpu.h
+
 cmake -B build "${CMAKE_COMMON[@]}" "$CMAKE_ARCH_UNIVERSAL" -DFEATURE_dbus=OFF -DFEATURE_framework=OFF -DFEATURE_icu=OFF -DFEATURE_opengl=OFF -DFEATURE_sql=OFF -DFEATURE_gssapi=OFF -DFEATURE_system_png=ON -DFEATURE_system_jpeg=ON -DFEATURE_system_zlib=ON -DFEATURE_system_freetype=ON -DFEATURE_system_harfbuzz=ON
 make -C build "-j$NPROCS"
-make -C build install
+cmake --install build --prefix "$INSTALLDIR"
 cd ..
+
+# qtbase's install skips part of the CMake package. Fill only missing files, then
+# the source templates a module configure looks up next to Qt6Config.cmake.
+qt6_src="$DEPS_BUILD/qtbase-everywhere-src-$QT"
+qt_take_build "$qt6_src/build"
+cp -f "$qt6_src/cmake/"*.in "$INSTALLDIR/lib/cmake/Qt6/"
+if [ ! -f "$INSTALLDIR/bin/qt.conf" ]; then
+  printf '%s\n' '[Paths]' 'Prefix = ..' > "$INSTALLDIR/bin/qt.conf"
+fi
 
 echo "Installing Qt SVG..."
 rm -fr "qtsvg-everywhere-src-$QT"
 tar xf "qtsvg-everywhere-src-$QT.tar.xz"
 cd "qtsvg-everywhere-src-$QT"
-mkdir build
-cd build
-"$INSTALLDIR/bin/qt-configure-module" .. -- "${CMAKE_COMMON[@]}" "$CMAKE_ARCH_UNIVERSAL"
-make "-j$NPROCS"
-make install
-cd ../..
+cmake -B build "${CMAKE_COMMON[@]}" "$CMAKE_ARCH_UNIVERSAL" -DQT_MKSPECS_DIR="$DEPS_BUILD/qtbase-everywhere-src-$QT/mkspecs"
+make -C build "-j$NPROCS"
+cmake --install build --prefix "$INSTALLDIR"
+cd ..
+qt_take_build "$DEPS_BUILD/qtsvg-everywhere-src-$QT/build"
 
 echo "Installing Qt Image Formats..."
 rm -fr "qtimageformats-everywhere-src-$QT"
 tar xf "qtimageformats-everywhere-src-$QT.tar.xz"
 cd "qtimageformats-everywhere-src-$QT"
-mkdir build
-cd build
-"$INSTALLDIR/bin/qt-configure-module" .. -- "${CMAKE_COMMON[@]}" "$CMAKE_ARCH_UNIVERSAL" -DFEATURE_system_webp=ON
-make "-j$NPROCS"
-make install
-cd ../..
+cmake -B build "${CMAKE_COMMON[@]}" "$CMAKE_ARCH_UNIVERSAL" -DQT_MKSPECS_DIR="$DEPS_BUILD/qtbase-everywhere-src-$QT/mkspecs" -DFEATURE_system_webp=ON
+make -C build "-j$NPROCS"
+cmake --install build --prefix "$INSTALLDIR"
+cd ..
+qt_take_build "$DEPS_BUILD/qtimageformats-everywhere-src-$QT/build"
 
 echo "Installing Qt Tools..."
 rm -fr "qttools-everywhere-src-$QT"
 tar xf "qttools-everywhere-src-$QT.tar.xz"
 cd "qttools-everywhere-src-$QT"
-mkdir build
-cd build
-"$INSTALLDIR/bin/qt-configure-module" .. -- "${CMAKE_COMMON[@]}" "$CMAKE_ARCH_UNIVERSAL" -DFEATURE_assistant=OFF -DFEATURE_clang=OFF -DFEATURE_designer=ON -DFEATURE_kmap2qmap=OFF -DFEATURE_linguist=ON -DFEATURE_pixeltool=OFF -DFEATURE_pkg_config=OFF -DFEATURE_qev=OFF -DFEATURE_qtattributionsscanner=OFF -DFEATURE_qtdiag=OFF -DFEATURE_qtplugininfo=OFF
-make "-j$NPROCS"
-make install
-cd ../..
+cmake -B build "${CMAKE_COMMON[@]}" "$CMAKE_ARCH_UNIVERSAL" -DQT_MKSPECS_DIR="$DEPS_BUILD/qtbase-everywhere-src-$QT/mkspecs" -DFEATURE_assistant=OFF -DFEATURE_clang=OFF -DFEATURE_designer=ON -DFEATURE_kmap2qmap=OFF -DFEATURE_linguist=ON -DFEATURE_pixeltool=OFF -DFEATURE_pkg_config=OFF -DFEATURE_qev=OFF -DFEATURE_qtattributionsscanner=OFF -DFEATURE_qtdiag=OFF -DFEATURE_qtplugininfo=OFF
+make -C build "-j$NPROCS"
+cmake --install build --prefix "$INSTALLDIR"
+cd ..
+qt_take_build "$DEPS_BUILD/qttools-everywhere-src-$QT/build"
 
 echo "Installing Qt Translations..."
 rm -fr "qttranslations-everywhere-src-$QT"
 tar xf "qttranslations-everywhere-src-$QT.tar.xz"
 cd "qttranslations-everywhere-src-$QT"
-mkdir build
-cd build
-"$INSTALLDIR/bin/qt-configure-module" .. -- "${CMAKE_COMMON[@]}" "$CMAKE_ARCH_UNIVERSAL"
-make "-j$NPROCS"
-make install
-cd ../..
+cmake -B build "${CMAKE_COMMON[@]}" "$CMAKE_ARCH_UNIVERSAL" -DQT_MKSPECS_DIR="$DEPS_BUILD/qtbase-everywhere-src-$QT/mkspecs"
+make -C build "-j$NPROCS"
+cmake --install build --prefix "$INSTALLDIR"
+cd ..
+qt_take_build "$DEPS_BUILD/qttranslations-everywhere-src-$QT/build"
 
 echo "Building shaderc..."
 rm -fr "shaderc-$SHADERC"
@@ -401,6 +473,19 @@ cmake "${CMAKE_COMMON[@]}" "$CMAKE_ARCH_UNIVERSAL" -DCMAKE_INTERPROCEDURAL_OPTIM
 cmake --build build --parallel
 cmake --install build
 cd ..
+
+qt_retarget_cmake "$DEPS_BUILD/qtbase-everywhere-src-$QT/build"
+qt_retarget_cmake "$DEPS_BUILD/qtsvg-everywhere-src-$QT/build"
+qt_retarget_cmake "$DEPS_BUILD/qtimageformats-everywhere-src-$QT/build"
+qt_retarget_cmake "$DEPS_BUILD/qttools-everywhere-src-$QT/build"
+qt_retarget_cmake "$DEPS_BUILD/qttranslations-everywhere-src-$QT/build"
+if [ ! -f "$INSTALLDIR/bin/macdeployqt" ] && [ -f "$INSTALLDIR/libexec/macdeployqt" ]; then
+  ln -sfn ../libexec/macdeployqt "$INSTALLDIR/bin/macdeployqt"
+fi
+if [ ! -f "$INSTALLDIR/bin/macdeployqt" ] || [ ! -f "$INSTALLDIR/plugins/platforms/libqcocoa.dylib" ]; then
+  echo "Qt install is missing $INSTALLDIR/bin/macdeployqt or $INSTALLDIR/plugins/platforms/libqcocoa.dylib" >&2
+  exit 1
+fi
 
 echo "Cleaning up..."
 cd ..

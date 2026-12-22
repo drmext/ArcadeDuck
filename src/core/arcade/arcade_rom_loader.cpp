@@ -3,6 +3,11 @@
 
 #include "core/arcade/arcade_rom_loader.h"
 
+#include "core/host.h"
+#include "core/system.h"
+
+#include "util/ini_settings_interface.h"
+
 #include "common/error.h"
 #include "common/file_system.h"
 #include "common/log.h"
@@ -704,6 +709,23 @@ bool CanResolveGameROMs(std::string_view archive_path, const Database::GameDefin
   }
 
   return true;
+}
+
+bool IgnoreCHDSHA1Mismatch(std::string_view game_id)
+{
+  // Preflight runs before UpdateRunningGame() installs the game settings layer.
+  if (!game_id.empty() && Host::GetBaseBoolSettingValue("Main", "ApplyGameSettings", true))
+  {
+    Error error;
+    if (std::unique_ptr<INISettingsInterface> settings = System::LoadGameSettings(game_id, &error))
+    {
+      bool value;
+      if (settings->GetBoolValue("Arcade", "IgnoreCHDSHA1Mismatch", &value))
+        return value;
+    }
+  }
+
+  return Host::GetBaseBoolSettingValue("Arcade", "IgnoreCHDSHA1Mismatch", false);
 }
 
 } // namespace Arcade

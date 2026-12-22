@@ -12,6 +12,9 @@
 #include "common/assert.h"
 #include "common/log.h"
 #include "common/string_util.h"
+#include "common/threading.h"
+#include "common/timer.h"
+#include "core/fullscreen_ui.h"
 #include "core/host.h"
 #include "core/system.h"
 #include "input_manager.h"
@@ -19,6 +22,7 @@
 #include <array>
 #include <cmath>
 #include <cwctype>
+#include <future>
 #include <map>
 #include <string>
 #include <utility>
@@ -32,7 +36,267 @@ Log_SetChannel(Win32RawInputSource);
 
 static const wchar_t* WINDOW_CLASS_NAME = L"Win32RawInputSource";
 static bool s_window_class_registered = false;
-static constexpr UINT WM_RAW_INPUT_RELOAD_DEVICES = WM_APP + 1;
+static constexpr UINT WM_RAW_INPUT_KEYBOARD_CAPTURE = WM_APP + 2;
+
+// Host keyboard bindings use Qt key codes. Keep the numeric values here so util stays Qt-free.
+static constexpr u32 HOST_KEY_ESCAPE = 0x01000000;
+static constexpr u32 HOST_KEY_TAB = 0x01000001;
+static constexpr u32 HOST_KEY_BACKSPACE = 0x01000003;
+static constexpr u32 HOST_KEY_RETURN = 0x01000004;
+static constexpr u32 HOST_KEY_ENTER = 0x01000005;
+static constexpr u32 HOST_KEY_INSERT = 0x01000006;
+static constexpr u32 HOST_KEY_DELETE = 0x01000007;
+static constexpr u32 HOST_KEY_PAUSE = 0x01000008;
+static constexpr u32 HOST_KEY_PRINT = 0x01000009;
+static constexpr u32 HOST_KEY_HOME = 0x01000010;
+static constexpr u32 HOST_KEY_END = 0x01000011;
+static constexpr u32 HOST_KEY_LEFT = 0x01000012;
+static constexpr u32 HOST_KEY_UP = 0x01000013;
+static constexpr u32 HOST_KEY_RIGHT = 0x01000014;
+static constexpr u32 HOST_KEY_DOWN = 0x01000015;
+static constexpr u32 HOST_KEY_PAGE_UP = 0x01000016;
+static constexpr u32 HOST_KEY_PAGE_DOWN = 0x01000017;
+static constexpr u32 HOST_KEY_SHIFT = 0x01000020;
+static constexpr u32 HOST_KEY_CONTROL = 0x01000021;
+static constexpr u32 HOST_KEY_META = 0x01000022;
+static constexpr u32 HOST_KEY_ALT = 0x01000023;
+static constexpr u32 HOST_KEY_CAPS_LOCK = 0x01000024;
+static constexpr u32 HOST_KEY_NUM_LOCK = 0x01000025;
+static constexpr u32 HOST_KEY_SCROLL_LOCK = 0x01000026;
+static constexpr u32 HOST_KEY_F1 = 0x01000030;
+static constexpr u32 HOST_KEY_MENU = 0x01000055;
+static constexpr u32 HOST_KEY_SPACE = 0x20;
+static constexpr u32 HOST_KEYPAD_MODIFIER = 0x20000000;
+
+static bool IsHostProcessForeground()
+{
+  const HWND foreground = GetForegroundWindow();
+  if (!foreground)
+    return false;
+
+  DWORD process_id = 0;
+  GetWindowThreadProcessId(foreground, &process_id);
+  return process_id == GetCurrentProcessId();
+}
+
+static bool IsNumpadScanCode(UINT make_code, bool e0)
+{
+  if (e0)
+    return false;
+
+  switch (make_code)
+  {
+    case 0x47:
+    case 0x48:
+    case 0x49:
+    case 0x4B:
+    case 0x4C:
+    case 0x4D:
+    case 0x4F:
+    case 0x50:
+    case 0x51:
+    case 0x52:
+    case 0x53:
+      return true;
+    default:
+      return false;
+  }
+}
+
+static u32 MapRawKeyboardToHostKey(const RAWKEYBOARD& keyboard)
+{
+  if (keyboard.VKey == 0 || keyboard.VKey == 255)
+    return 0;
+
+  const bool e0 = (keyboard.Flags & RI_KEY_E0) != 0;
+  UINT vk = keyboard.VKey;
+  if (vk == VK_SHIFT)
+    vk = MapVirtualKeyW(keyboard.MakeCode, MAPVK_VSC_TO_VK_EX);
+  else if (vk == VK_CONTROL)
+    vk = e0 ? VK_RCONTROL : VK_LCONTROL;
+  else if (vk == VK_MENU)
+    vk = e0 ? VK_RMENU : VK_LMENU;
+
+  u32 key = 0;
+  switch (vk)
+  {
+    case VK_ESCAPE:
+      key = HOST_KEY_ESCAPE;
+      break;
+    case VK_TAB:
+      key = HOST_KEY_TAB;
+      break;
+    case VK_BACK:
+      key = HOST_KEY_BACKSPACE;
+      break;
+    case VK_RETURN:
+      key = e0 ? HOST_KEY_ENTER : HOST_KEY_RETURN;
+      break;
+    case VK_INSERT:
+      key = HOST_KEY_INSERT;
+      break;
+    case VK_DELETE:
+      key = HOST_KEY_DELETE;
+      break;
+    case VK_PAUSE:
+      key = HOST_KEY_PAUSE;
+      break;
+    case VK_SNAPSHOT:
+      key = HOST_KEY_PRINT;
+      break;
+    case VK_HOME:
+      key = HOST_KEY_HOME;
+      break;
+    case VK_END:
+      key = HOST_KEY_END;
+      break;
+    case VK_LEFT:
+      key = HOST_KEY_LEFT;
+      break;
+    case VK_UP:
+      key = HOST_KEY_UP;
+      break;
+    case VK_RIGHT:
+      key = HOST_KEY_RIGHT;
+      break;
+    case VK_DOWN:
+      key = HOST_KEY_DOWN;
+      break;
+    case VK_PRIOR:
+      key = HOST_KEY_PAGE_UP;
+      break;
+    case VK_NEXT:
+      key = HOST_KEY_PAGE_DOWN;
+      break;
+    case VK_SHIFT:
+    case VK_LSHIFT:
+    case VK_RSHIFT:
+      key = HOST_KEY_SHIFT;
+      break;
+    case VK_CONTROL:
+    case VK_LCONTROL:
+    case VK_RCONTROL:
+      key = HOST_KEY_CONTROL;
+      break;
+    case VK_LWIN:
+    case VK_RWIN:
+      key = HOST_KEY_META;
+      break;
+    case VK_MENU:
+    case VK_LMENU:
+    case VK_RMENU:
+      key = HOST_KEY_ALT;
+      break;
+    case VK_CAPITAL:
+      key = HOST_KEY_CAPS_LOCK;
+      break;
+    case VK_NUMLOCK:
+      key = HOST_KEY_NUM_LOCK;
+      break;
+    case VK_SCROLL:
+      key = HOST_KEY_SCROLL_LOCK;
+      break;
+    case VK_APPS:
+      key = HOST_KEY_MENU;
+      break;
+    case VK_SPACE:
+      key = HOST_KEY_SPACE;
+      break;
+    case VK_NUMPAD0:
+      key = static_cast<u32>('0');
+      break;
+    case VK_NUMPAD1:
+      key = static_cast<u32>('1');
+      break;
+    case VK_NUMPAD2:
+      key = static_cast<u32>('2');
+      break;
+    case VK_NUMPAD3:
+      key = static_cast<u32>('3');
+      break;
+    case VK_NUMPAD4:
+      key = static_cast<u32>('4');
+      break;
+    case VK_NUMPAD5:
+      key = static_cast<u32>('5');
+      break;
+    case VK_NUMPAD6:
+      key = static_cast<u32>('6');
+      break;
+    case VK_NUMPAD7:
+      key = static_cast<u32>('7');
+      break;
+    case VK_NUMPAD8:
+      key = static_cast<u32>('8');
+      break;
+    case VK_NUMPAD9:
+      key = static_cast<u32>('9');
+      break;
+    case VK_DECIMAL:
+      key = static_cast<u32>('.');
+      break;
+    case VK_DIVIDE:
+      key = static_cast<u32>('/');
+      break;
+    case VK_MULTIPLY:
+      key = static_cast<u32>('*');
+      break;
+    case VK_SUBTRACT:
+      key = static_cast<u32>('-');
+      break;
+    case VK_ADD:
+      key = static_cast<u32>('+');
+      break;
+    case VK_OEM_1:
+      key = static_cast<u32>(';');
+      break;
+    case VK_OEM_PLUS:
+      key = static_cast<u32>('=');
+      break;
+    case VK_OEM_COMMA:
+      key = static_cast<u32>(',');
+      break;
+    case VK_OEM_MINUS:
+      key = static_cast<u32>('-');
+      break;
+    case VK_OEM_PERIOD:
+      key = static_cast<u32>('.');
+      break;
+    case VK_OEM_2:
+      key = static_cast<u32>('/');
+      break;
+    case VK_OEM_3:
+      key = static_cast<u32>('`');
+      break;
+    case VK_OEM_4:
+      key = static_cast<u32>('[');
+      break;
+    case VK_OEM_5:
+      key = static_cast<u32>('\\');
+      break;
+    case VK_OEM_6:
+      key = static_cast<u32>(']');
+      break;
+    case VK_OEM_7:
+      key = static_cast<u32>('\'');
+      break;
+    default:
+      if (vk >= VK_F1 && vk <= VK_F24)
+        key = HOST_KEY_F1 + (vk - VK_F1);
+      else if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z'))
+        key = vk;
+      break;
+  }
+
+  if (key == 0)
+    return 0;
+
+  const bool keypad = (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) || (vk == VK_RETURN && e0) ||
+                      IsNumpadScanCode(keyboard.MakeCode, e0);
+  if (keypad)
+    key |= HOST_KEYPAD_MODIFIER;
+  return key;
+}
 
 static constexpr const u32 ALL_BUTTON_MASKS = RI_MOUSE_BUTTON_1_DOWN | RI_MOUSE_BUTTON_1_UP | RI_MOUSE_BUTTON_2_DOWN |
                                               RI_MOUSE_BUTTON_2_UP | RI_MOUSE_BUTTON_3_DOWN | RI_MOUSE_BUTTON_3_UP |
@@ -55,30 +319,25 @@ Win32RawInputSource::~Win32RawInputSource() = default;
 
 bool Win32RawInputSource::Initialize(SettingsInterface& si, std::unique_lock<std::mutex>& settings_lock)
 {
+  m_raw_keyboard_wanted = si.GetBoolValue("InputSources", "RawKeyboard", false);
+
   if (!RegisterDummyClass())
   {
     ERROR_LOG("Failed to register dummy window class");
     return false;
   }
 
-  if (!CreateDummyWindow())
+  if (!StartInputThread())
   {
-    ERROR_LOG("Failed to create dummy window");
+    ERROR_LOG("Failed to start Raw Input thread");
     return false;
   }
 
   if (!OpenDevices())
   {
     ERROR_LOG("Failed to open devices");
+    StopInputThread();
     CloseDevices();
-    DestroyDummyWindow();
-    return false;
-  }
-
-  if (!SetRawInputCaptureEnabled(true))
-  {
-    CloseDevices();
-    DestroyDummyWindow();
     return false;
   }
 
@@ -87,6 +346,13 @@ bool Win32RawInputSource::Initialize(SettingsInterface& si, std::unique_lock<std
 
 void Win32RawInputSource::UpdateSettings(SettingsInterface& si, std::unique_lock<std::mutex>& settings_lock)
 {
+  const bool wanted = si.GetBoolValue("InputSources", "RawKeyboard", false);
+  if (wanted == m_raw_keyboard_wanted)
+    return;
+
+  m_raw_keyboard_wanted = wanted;
+  if (m_dummy_window)
+    PostMessageW(m_dummy_window, WM_RAW_INPUT_KEYBOARD_CAPTURE, wanted ? 1 : 0, 0);
 }
 
 bool Win32RawInputSource::ReloadDevices()
@@ -96,14 +362,31 @@ bool Win32RawInputSource::ReloadDevices()
 
 void Win32RawInputSource::Shutdown()
 {
-  SetRawInputCaptureEnabled(false);
+  StopInputThread();
   CloseDevices();
-  DestroyDummyWindow();
+  InputManager::SetRawKeyboardActive(false);
 }
 
 void Win32RawInputSource::PollEvents()
 {
-  // noop, handled by message pump
+  if (m_device_reload_pending.exchange(false, std::memory_order_acq_rel))
+    ReloadDevices();
+
+  std::vector<QueuedRawInput> queued;
+  {
+    std::lock_guard lock(m_queue_mutex);
+    queued.swap(m_queued_input);
+  }
+
+  if (!m_raw_keyboard_capture_enabled.load(std::memory_order_acquire))
+    m_raw_keys_down.clear();
+
+  for (const QueuedRawInput& event : queued)
+  {
+    InputManager::SetRawEventTimestamp(event.timestamp);
+    ProcessRawInputEvent(&event.input);
+  }
+  InputManager::SetRawEventTimestamp(0);
 }
 
 std::vector<std::pair<std::string, std::string>> Win32RawInputSource::EnumerateDevices()
@@ -276,6 +559,61 @@ bool Win32RawInputSource::RegisterDummyClass()
   return s_window_class_registered;
 }
 
+bool Win32RawInputSource::StartInputThread()
+{
+  std::promise<bool> ready;
+  std::future<bool> result = ready.get_future();
+  m_input_thread_stop.store(false, std::memory_order_release);
+  m_input_thread = std::thread([this, &ready]() { InputThreadMain(&ready); });
+  const bool started = result.get();
+  if (!started)
+    StopInputThread();
+  return started;
+}
+
+void Win32RawInputSource::StopInputThread()
+{
+  m_input_thread_stop.store(true, std::memory_order_release);
+  const DWORD thread_id = m_input_thread_id.load(std::memory_order_acquire);
+  if (thread_id != 0)
+    PostThreadMessageW(thread_id, WM_QUIT, 0, 0);
+  if (m_input_thread.joinable())
+    m_input_thread.join();
+  m_input_thread_id.store(0, std::memory_order_release);
+
+  std::lock_guard lock(m_queue_mutex);
+  m_queued_input.clear();
+}
+
+void Win32RawInputSource::InputThreadMain(std::promise<bool>* ready)
+{
+  Threading::SetNameOfCurrentThread("Raw Input");
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+  m_input_thread_id.store(GetCurrentThreadId(), std::memory_order_release);
+
+  const bool started = CreateDummyWindow() && SetRawInputCaptureEnabled(true);
+  if (started && m_raw_keyboard_wanted)
+    SetRawKeyboardCaptureEnabled(true);
+  ready->set_value(started);
+  if (!started)
+  {
+    SetRawInputCaptureEnabled(false);
+    DestroyDummyWindow();
+    return;
+  }
+
+  MSG msg;
+  while (!m_input_thread_stop.load(std::memory_order_acquire) && GetMessageW(&msg, nullptr, 0, 0) > 0)
+  {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+
+  SetRawKeyboardCaptureEnabled(false);
+  SetRawInputCaptureEnabled(false);
+  DestroyDummyWindow();
+}
+
 bool Win32RawInputSource::CreateDummyWindow()
 {
   m_dummy_window = CreateWindowExW(0, WINDOW_CLASS_NAME, WINDOW_CLASS_NAME, WS_OVERLAPPED, CW_USEDEFAULT, CW_USEDEFAULT,
@@ -289,7 +627,7 @@ bool Win32RawInputSource::CreateDummyWindow()
 
 void Win32RawInputSource::DestroyDummyWindow()
 {
-  m_device_reload_pending = false;
+  m_device_reload_pending.store(false, std::memory_order_release);
 
   if (!m_dummy_window)
     return;
@@ -333,31 +671,63 @@ bool Win32RawInputSource::SetRawInputCaptureEnabled(bool enabled)
   return true;
 }
 
+bool Win32RawInputSource::SetRawKeyboardCaptureEnabled(bool enabled)
+{
+  if (m_raw_keyboard_capture_enabled.load(std::memory_order_relaxed) == enabled)
+  {
+    InputManager::SetRawKeyboardActive(enabled);
+    return true;
+  }
+
+  RAWINPUTDEVICE request = {};
+  request.usUsagePage = HID_USAGE_PAGE_GENERIC;
+  request.usUsage = HID_USAGE_GENERIC_KEYBOARD;
+
+  if (enabled)
+  {
+    request.dwFlags = RIDEV_INPUTSINK;
+    request.hwndTarget = m_dummy_window;
+  }
+  else
+  {
+    request.dwFlags = RIDEV_REMOVE;
+    request.hwndTarget = nullptr;
+  }
+
+  if (!RegisterRawInputDevices(&request, 1, sizeof(request)))
+  {
+    const DWORD error = GetLastError();
+    if (enabled)
+      ERROR_LOG("Failed to enable Raw Input keyboard capture: {}", error);
+    else
+      WARNING_LOG("Failed to disable Raw Input keyboard capture: {}", error);
+
+    InputManager::SetRawKeyboardActive(false);
+    return false;
+  }
+
+  m_raw_keyboard_capture_enabled.store(enabled, std::memory_order_release);
+  InputManager::SetRawKeyboardActive(enabled);
+  return true;
+}
+
 LRESULT CALLBACK Win32RawInputSource::DummyWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
   Win32RawInputSource* ris = reinterpret_cast<Win32RawInputSource*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (msg == WM_INPUT_DEVICE_CHANGE)
   {
-    if (ris && !ris->m_device_reload_pending)
-    {
-      ris->m_device_reload_pending = true;
-      if (!PostMessageW(hwnd, WM_RAW_INPUT_RELOAD_DEVICES, 0, 0))
-        ris->m_device_reload_pending = false;
-    }
-
+    if (ris)
+      ris->m_device_reload_pending.store(true, std::memory_order_release);
     return 0;
   }
 
-  if (msg == WM_RAW_INPUT_RELOAD_DEVICES)
+  if (msg == WM_RAW_INPUT_KEYBOARD_CAPTURE)
   {
     if (ris)
-    {
-      ris->m_device_reload_pending = false;
-      ris->ReloadDevices();
-    }
-
+      ris->SetRawKeyboardCaptureEnabled(wParam != 0);
     return 0;
   }
+
   if (msg != WM_INPUT)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 
@@ -368,11 +738,24 @@ LRESULT CALLBACK Win32RawInputSource::DummyWindowProc(HWND hwnd, UINT msg, WPARA
   GetRawInputData((HRAWINPUT)lParam, RID_INPUT, data, &size, sizeof(RAWINPUTHEADER));
 
   // we shouldn't get any WM_INPUT messages prior to SetWindowLongPtr(), so this'll be fine
-  if (ris && ris->ProcessRawInputEvent(data))
-    return 0;
+  if (ris)
+    ris->QueueRawInput(data);
 
-  // forward through to normal message processing
+  // WM_INPUT must be passed to DefWindowProc so the system can free the raw input packet.
   return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void Win32RawInputSource::QueueRawInput(const RAWINPUT* event)
+{
+  if (!event || (event->header.dwType != RIM_TYPEMOUSE && event->header.dwType != RIM_TYPEKEYBOARD))
+    return;
+
+  QueuedRawInput queued;
+  queued.timestamp = Common::Timer::GetCurrentValue();
+  queued.input = *event;
+
+  std::lock_guard lock(m_queue_mutex);
+  m_queued_input.push_back(queued);
 }
 
 std::string Win32RawInputSource::GetMouseDeviceName(std::string_view device_path)
@@ -612,10 +995,50 @@ void Win32RawInputSource::CloseDevices()
   m_handle_to_mouse_index.clear();
 }
 
+bool Win32RawInputSource::ProcessRawKeyboardEvent(const RAWKEYBOARD& keyboard)
+{
+  if (!m_raw_keyboard_capture_enabled.load(std::memory_order_acquire))
+  {
+    m_raw_keys_down.clear();
+    return false;
+  }
+
+  const u32 key = MapRawKeyboardToHostKey(keyboard);
+  if (key == 0)
+    return true;
+
+  const bool pressed = (keyboard.Flags & RI_KEY_BREAK) == 0;
+  if (pressed)
+  {
+    if (!m_raw_keys_down.insert(key).second)
+      return true;
+  }
+  else
+  {
+    m_raw_keys_down.erase(key);
+  }
+
+  if (!IsHostProcessForeground() && !InputManager::HasHook())
+    return true;
+
+  // Overlay keyboard comes from Qt. Keep the down-set in sync, but do not deliver a second edge.
+  if (FullscreenUI::HasActiveWindow())
+    return true;
+
+  InputManager::InvokeEvents(InputManager::MakeHostKeyboardKey(key), static_cast<float>(pressed),
+                             GenericInputBinding::Unknown);
+  return true;
+}
+
 bool Win32RawInputSource::ProcessRawInputEvent(const RAWINPUT* event)
 {
+  if (event->header.dwType == RIM_TYPEKEYBOARD)
+    return ProcessRawKeyboardEvent(event->data.keyboard);
+
   if (event->header.dwType != RIM_TYPEMOUSE)
     return false;
+
+  const bool overlay_open = FullscreenUI::HasActiveWindow();
 
   const auto mouse_it = m_handle_to_mouse_index.find(event->header.hDevice);
   if (mouse_it == m_handle_to_mouse_index.end())
@@ -629,28 +1052,31 @@ bool Win32RawInputSource::ProcessRawInputEvent(const RAWINPUT* event)
   {
     state.last_x = rm.lLastX;
     state.last_y = rm.lLastY;
-    const bool virtual_desktop = (rm.usFlags & MOUSE_VIRTUAL_DESKTOP) != 0;
-    const int virtual_left = GetSystemMetrics(SM_XVIRTUALSCREEN);
-    const int virtual_top = GetSystemMetrics(SM_YVIRTUALSCREEN);
-    const int virtual_width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-    const int virtual_height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-    const int source_left = virtual_desktop ? virtual_left : 0;
-    const int source_top = virtual_desktop ? virtual_top : 0;
-    const int source_width = virtual_desktop ? virtual_width : GetSystemMetrics(SM_CXSCREEN);
-    const int source_height = virtual_desktop ? virtual_height : GetSystemMetrics(SM_CYSCREEN);
+    if (!overlay_open)
+    {
+      const bool virtual_desktop = (rm.usFlags & MOUSE_VIRTUAL_DESKTOP) != 0;
+      const int virtual_left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+      const int virtual_top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+      const int virtual_width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+      const int virtual_height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+      const int source_left = virtual_desktop ? virtual_left : 0;
+      const int source_top = virtual_desktop ? virtual_top : 0;
+      const int source_width = virtual_desktop ? virtual_width : GetSystemMetrics(SM_CXSCREEN);
+      const int source_height = virtual_desktop ? virtual_height : GetSystemMetrics(SM_CYSCREEN);
 
-    // Raw absolute coordinates target either the primary monitor or the virtual desktop.
-    // Convert both cases into the virtual-desktop normalized space used by the display rect.
-    const float source_x =
-      static_cast<float>(source_left) + (static_cast<float>(rm.lLastX) / 65535.0f) * source_width;
-    const float source_y =
-      static_cast<float>(source_top) + (static_cast<float>(rm.lLastY) / 65535.0f) * source_height;
+      // Raw absolute coordinates target either the primary monitor or the virtual desktop.
+      // Convert both cases into the virtual-desktop normalized space used by the display rect.
+      const float source_x =
+        static_cast<float>(source_left) + (static_cast<float>(rm.lLastX) / 65535.0f) * source_width;
+      const float source_y =
+        static_cast<float>(source_top) + (static_cast<float>(rm.lLastY) / 65535.0f) * source_height;
 
-    InputManager::InvokePointerAbsoluteCallbacks(
-      state.identifier, (source_x - static_cast<float>(virtual_left)) / static_cast<float>(virtual_width),
-      (source_y - static_cast<float>(virtual_top)) / static_cast<float>(virtual_height));
+      InputManager::InvokePointerAbsoluteCallbacks(
+        state.identifier, (source_x - static_cast<float>(virtual_left)) / static_cast<float>(virtual_width),
+        (source_y - static_cast<float>(virtual_top)) / static_cast<float>(virtual_height));
+    }
   }
-  else
+  else if (!overlay_open)
   {
     const s32 dx = rm.lLastX;
     const s32 dy = rm.lLastY;
@@ -670,7 +1096,7 @@ bool Win32RawInputSource::ProcessRawInputEvent(const RAWINPUT* event)
   unsigned long button_mask =
     (rm.usButtonFlags & (rm.usButtonFlags ^ std::exchange(state.button_state, rm.usButtonFlags))) & ALL_BUTTON_MASKS;
 
-  while (button_mask != 0)
+  while (!overlay_open && button_mask != 0)
   {
     unsigned long bit_index;
     _BitScanForward(&bit_index, button_mask);

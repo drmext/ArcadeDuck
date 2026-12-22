@@ -41,6 +41,10 @@ ControllerGlobalSettingsWidget::ControllerGlobalSettingsWidget(QWidget* parent, 
 #ifdef _WIN32
   SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.enableDInputSource, "InputSources", "DInput", false);
   SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.enableXInputSource, "InputSources", "XInput", false);
+  SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.enableRawInputSource, "InputSources", "RawInput", false);
+  SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.enableRawKeyboard, "InputSources", "RawKeyboard", false);
+  SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.enableSMXSource, "InputSources", "SMX", true);
+  SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_ui.enableSMXLights, "InputSources", "SMXLights", true);
 #else
   m_ui.mainLayout->removeWidget(m_ui.xinputGroup);
   delete m_ui.xinputGroup;
@@ -48,6 +52,12 @@ ControllerGlobalSettingsWidget::ControllerGlobalSettingsWidget(QWidget* parent, 
   m_ui.mainLayout->removeWidget(m_ui.dinputGroup);
   delete m_ui.dinputGroup;
   m_ui.dinputGroup = nullptr;
+  m_ui.mainLayout->removeWidget(m_ui.rawInputGroup);
+  delete m_ui.rawInputGroup;
+  m_ui.rawInputGroup = nullptr;
+  m_ui.mainLayout->removeWidget(m_ui.smxGroup);
+  delete m_ui.smxGroup;
+  m_ui.smxGroup = nullptr;
 #endif
 
   m_ui.mainLayout->removeWidget(m_ui.groupBox_5);

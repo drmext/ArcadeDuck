@@ -36,6 +36,33 @@
         </property>
        </widget>
       </item>
+      <item row="1" column="0" colspan="2">
+       <widget class="QCheckBox" name="ignoreCHDSHA1Mismatch">
+        <property name="text">
+         <string>Ignore CHD SHA-1 Mismatch</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel" name="digitalAudioOffsetMsLabel">
+        <property name="text">
+         <string>Digital Audio Offset:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="QSpinBox" name="digitalAudioOffsetMs">
+        <property name="suffix">
+         <string> ms</string>
+        </property>
+        <property name="minimum">
+         <number>-500</number>
+        </property>
+        <property name="maximum">
+         <number>500</number>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>

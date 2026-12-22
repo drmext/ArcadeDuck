@@ -258,9 +258,9 @@ bool WASAPIExclusiveAudioStream::OpenEndpoint(Error* error)
     return false;
   }
 
-  DEV_LOG("Exclusive stream: buffer {} frames ({:.2f} ms), device period default {:.2f} ms minimum {:.2f} ms",
-          m_buffer_frames, static_cast<double>(m_buffer_frames) * 1000.0 / static_cast<double>(m_sample_rate),
-          static_cast<double>(default_period) / 10000.0, static_cast<double>(minimum_period) / 10000.0);
+  INFO_LOG("Exclusive stream: buffer {} frames ({:.2f} ms), device period default {:.2f} ms minimum {:.2f} ms",
+           m_buffer_frames, static_cast<double>(m_buffer_frames) * 1000.0 / static_cast<double>(m_sample_rate),
+           static_cast<double>(default_period) / 10000.0, static_cast<double>(minimum_period) / 10000.0);
 
   SetBackendPeriodFrames(m_buffer_frames);
   if (!m_initialized)

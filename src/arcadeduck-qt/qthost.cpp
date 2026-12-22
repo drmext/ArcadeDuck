@@ -1096,6 +1096,11 @@ void EmuThread::onDisplayWindowKeyEvent(int key, bool pressed)
 {
   DebugAssert(isOnThread());
 
+  // Raw keyboard already delivered this edge on the input thread drain.
+  // The fullscreen overlay uses Qt keys, same as before Raw Keyboard existed.
+  if (InputManager::IsUsingRawKeyboard() && !FullscreenUI::HasActiveWindow())
+    return;
+
   InputManager::InvokeEvents(InputManager::MakeHostKeyboardKey(key), static_cast<float>(pressed),
                              GenericInputBinding::Unknown);
 }

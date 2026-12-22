@@ -32,4 +32,7 @@ bool LoadGameROMByRole(std::string_view archive_path, const Database::GameDefini
 bool CanResolveGameROMs(std::string_view archive_path, const Database::GameDefinition& game,
                         Database::ROMArchiveSearchScope scope = Database::ROMArchiveSearchScope::AllDirectories);
 
+// CHD SHA-1 checks run in Preflight, before the game settings layer is applied.
+bool IgnoreCHDSHA1Mismatch(std::string_view game_id);
+
 } // namespace Arcade

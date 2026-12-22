@@ -222,8 +222,14 @@ if(WIN32)
     win32_raw_input_source.h
     xinput_source.cpp
     xinput_source.h
+    smx_input_source.cpp
+    smx_input_source.h
     wasapi_exclusive_audio_stream.cpp
+    asio_audio_stream.cpp
   )
+  target_include_directories(util PRIVATE ${CMAKE_SOURCE_DIR}/dep/asio/common ${CMAKE_SOURCE_DIR}/dep/asio/host
+                                          ${CMAKE_SOURCE_DIR}/dep/asio/host/pc ${CMAKE_SOURCE_DIR}/dep/smx)
+  target_link_libraries(util PRIVATE asio smx)
   target_link_libraries(util PRIVATE d3d12ma)
   target_link_libraries(util PRIVATE d3d11.lib d3d12.lib d3dcompiler.lib dxgi.lib winmm.lib Dwmapi.lib winhttp.lib)
 

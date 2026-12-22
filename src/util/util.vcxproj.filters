@@ -19,6 +19,7 @@
     <ClInclude Include="input_source.h" />
     <ClInclude Include="platform_misc.h" />
     <ClInclude Include="sdl_input_source.h" />
+    <ClInclude Include="smx_input_source.h" />
     <ClInclude Include="win32_raw_input_source.h" />
     <ClInclude Include="xinput_source.h" />
     <ClInclude Include="dinput_source.h" />
@@ -101,6 +102,7 @@
     <ClCompile Include="postprocessing_shader.cpp" />
     <ClCompile Include="platform_misc_win32.cpp" />
     <ClCompile Include="sdl_input_source.cpp" />
+    <ClCompile Include="smx_input_source.cpp" />
     <ClCompile Include="win32_raw_input_source.cpp" />
     <ClCompile Include="xinput_source.cpp" />
     <ClCompile Include="dinput_source.cpp" />
@@ -150,6 +152,7 @@
     <ClCompile Include="image.cpp" />
     <ClCompile Include="sdl_audio_stream.cpp" />
     <ClCompile Include="wasapi_exclusive_audio_stream.cpp" />
+    <ClCompile Include="asio_audio_stream.cpp" />
     <ClCompile Include="sockets.cpp" />
     <ClCompile Include="media_capture.cpp" />
     <ClCompile Include="compress_helpers.cpp" />

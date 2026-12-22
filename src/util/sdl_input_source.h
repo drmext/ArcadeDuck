@@ -82,6 +82,7 @@ private:
 
   bool OpenDevice(int index, bool is_gamecontroller);
   bool CloseDevice(int joystick_index);
+  void SyncSMXHidDevices();
   bool HandleControllerAxisEvent(const SDL_ControllerAxisEvent* ev);
   bool HandleControllerButtonEvent(const SDL_ControllerButtonEvent* ev);
   bool HandleJoystickAxisEvent(const SDL_JoyAxisEvent* ev);

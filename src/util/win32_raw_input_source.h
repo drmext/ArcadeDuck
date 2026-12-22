@@ -8,10 +8,14 @@
 #include "common/windows_headers.h"
 #include "input_source.h"
 #include <array>
+#include <atomic>
 #include <functional>
 #include <mutex>
 #include <string>
+#include <future>
+#include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class SettingsInterface;
@@ -54,25 +58,45 @@ private:
     s32 last_y;
   };
 
+  struct QueuedRawInput
+  {
+    u64 timestamp;
+    RAWINPUT input;
+  };
+
   static bool RegisterDummyClass();
   static LRESULT CALLBACK DummyWindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
   static std::vector<MouseState> EnumerateRawInputMice();
   static std::string GetMouseDeviceName(std::string_view device_path);
 
+  bool StartInputThread();
+  void StopInputThread();
+  void InputThreadMain(std::promise<bool>* ready);
   bool CreateDummyWindow();
   void DestroyDummyWindow();
   bool SetRawInputCaptureEnabled(bool enabled);
+  bool SetRawKeyboardCaptureEnabled(bool enabled);
   std::optional<u32> GetButtonDeviceIndex(std::string_view identifier);
   std::string GetButtonDeviceName(u32 index) const;
   bool OpenDevices();
   void CloseDevices();
 
+  void QueueRawInput(const RAWINPUT* event);
   bool ProcessRawInputEvent(const RAWINPUT* event);
+  bool ProcessRawKeyboardEvent(const RAWKEYBOARD& keyboard);
 
   HWND m_dummy_window = {};
   bool m_raw_input_capture_enabled = false;
-  bool m_device_reload_pending = false;
+  std::atomic<bool> m_raw_keyboard_capture_enabled{false};
+  bool m_raw_keyboard_wanted = false;
+  std::atomic<bool> m_device_reload_pending{false};
+  std::atomic<bool> m_input_thread_stop{false};
+  std::atomic<DWORD> m_input_thread_id{0};
+  std::thread m_input_thread;
+  std::mutex m_queue_mutex;
+  std::vector<QueuedRawInput> m_queued_input;
+  std::unordered_set<u32> m_raw_keys_down;
 
   // Retain disconnected identities so their bindings cannot move to another mouse.
   std::vector<std::string> m_button_devices;

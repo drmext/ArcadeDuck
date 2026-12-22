@@ -578,13 +578,14 @@ void SPU::CreateOutputStream()
   s_state.audio_stream =
     AudioStream::CreateStream(g_settings.audio_backend, SAMPLE_RATE, g_settings.audio_stream_parameters,
                               g_settings.audio_driver.c_str(), g_settings.audio_output_device.c_str(), &error);
-  if (!s_state.audio_stream && g_settings.audio_backend == AudioBackend::WASAPIExclusive)
+  if (!s_state.audio_stream &&
+      (g_settings.audio_backend == AudioBackend::WASAPIExclusive || g_settings.audio_backend == AudioBackend::ASIO))
   {
-    // Exclusive output depends on the device and on nothing else using it. Keep the game audible when it is refused.
-    WARNING_LOG("WASAPI Exclusive output is unavailable: {}. Using the default output.", error.GetDescription());
-    Host::AddOSDMessage(fmt::format(TRANSLATE_FS("SPU", "WASAPI Exclusive audio is unavailable: {}. Using the default "
-                                                        "audio output."),
-                                    error.GetDescription()),
+    // Exclusive and ASIO output depend on the device. Keep the game audible when the open is refused.
+    WARNING_LOG("{} output is unavailable: {}. Using the default output.",
+                AudioStream::GetBackendDisplayName(g_settings.audio_backend), error.GetDescription());
+    Host::AddOSDMessage(fmt::format(TRANSLATE_FS("SPU", "{} audio is unavailable: {}. Using the default audio output."),
+                                    AudioStream::GetBackendDisplayName(g_settings.audio_backend), error.GetDescription()),
                         Host::OSD_WARNING_DURATION);
     s_state.audio_stream =
       AudioStream::CreateStream(AudioStream::DEFAULT_BACKEND, SAMPLE_RATE, g_settings.audio_stream_parameters, "",

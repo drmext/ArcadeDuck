@@ -79,6 +79,7 @@ public:
   static std::unique_ptr<InputSource> CreateDInputSource();
   static std::unique_ptr<InputSource> CreateXInputSource();
   static std::unique_ptr<InputSource> CreateWin32RawInputSource();
+  static std::unique_ptr<InputSource> CreateSMXSource();
 #endif
 #ifdef __linux__
   static std::unique_ptr<InputSource> CreateEvdevRawInputSource();

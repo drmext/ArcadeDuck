@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="..\msvc\vsprops\Configurations.props" />
+  <ItemGroup>
+    <ClInclude Include="SMX.h" />
+    <ClInclude Include="Windows\Helpers.h" />
+    <ClInclude Include="Windows\SMXBuildVersion.h" />
+    <ClInclude Include="Windows\SMXConfigPacket.h" />
+    <ClInclude Include="Windows\SMXDevice.h" />
+    <ClInclude Include="Windows\SMXDeviceConnection.h" />
+    <ClInclude Include="Windows\SMXDeviceSearch.h" />
+    <ClInclude Include="Windows\SMXDeviceSearchThreaded.h" />
+    <ClInclude Include="Windows\SMXGif.h" />
+    <ClInclude Include="Windows\SMXHelperThread.h" />
+    <ClInclude Include="Windows\SMXManager.h" />
+    <ClInclude Include="Windows\SMXPanelAnimation.h" />
+    <ClInclude Include="Windows\SMXPanelAnimationUpload.h" />
+    <ClInclude Include="Windows\SMXThread.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Windows\Helpers.cpp" />
+    <ClCompile Include="Windows\SMX.cpp" />
+    <ClCompile Include="Windows\SMXConfigPacket.cpp" />
+    <ClCompile Include="Windows\SMXDevice.cpp" />
+    <ClCompile Include="Windows\SMXDeviceConnection.cpp" />
+    <ClCompile Include="Windows\SMXDeviceSearch.cpp" />
+    <ClCompile Include="Windows\SMXDeviceSearchThreaded.cpp" />
+    <ClCompile Include="Windows\SMXGif.cpp" />
+    <ClCompile Include="Windows\SMXHelperThread.cpp" />
+    <ClCompile Include="Windows\SMXManager.cpp" />
+    <ClCompile Include="Windows\SMXPanelAnimation.cpp" />
+    <ClCompile Include="Windows\SMXPanelAnimationUpload.cpp" />
+    <ClCompile Include="Windows\SMXThread.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="LICENSE.txt" />
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{C8A1F4E2-6B39-4D17-9E50-2A7C8D1F5B64}</ProjectGuid>
+  </PropertyGroup>
+  <Import Project="..\msvc\vsprops\StaticLibrary.props" />
+  <PropertyGroup>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)Windows;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <PreprocessorDefinitions>%(PreprocessorDefinitions);_HAS_EXCEPTIONS=1;UNICODE;_UNICODE;_HAS_STD_BYTE=0</PreprocessorDefinitions>
+      <UndefinePreprocessorDefinitions>_HAS_EXCEPTIONS;%(UndefinePreprocessorDefinitions)</UndefinePreprocessorDefinitions>
+      <AdditionalOptions Condition="!$(Configuration.Contains('Clang'))">/EHsc %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions Condition="$(Configuration.Contains('Clang'))">-fexceptions %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup>
+    <Lib>
+      <AdditionalDependencies>hid.lib;setupapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Lib>
+  </ItemDefinitionGroup>
+  <Import Project="..\msvc\vsprops\Targets.props" />
+</Project>

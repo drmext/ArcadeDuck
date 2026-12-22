@@ -10,11 +10,17 @@
 #include "common/log.h"
 #include "common/path.h"
 #include "common/string_util.h"
+#include "common/timer.h"
+#include "core/arcade/arcade_output.h"
+#include "core/fullscreen_ui.h"
 #include "core/host.h"
 #include "core/settings.h"
 #include "core/system.h"
 #include "imgui_manager.h"
 #include "input_source.h"
+#ifdef _WIN32
+#include "smx_input_source.h"
+#endif
 
 #include "IconsPromptFont.h"
 
@@ -23,10 +29,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -107,6 +115,21 @@ static InputInterceptHook::Callback m_event_intercept_callback;
 
 // Input sources. Keyboard/mouse don't exist here.
 static std::array<std::unique_ptr<InputSource>, static_cast<u32>(InputSourceType::Count)> s_input_sources;
+
+// Raw button edges drained off the frame pump. Arcade sampling holds a press that also released in the same poll.
+static constexpr size_t RAW_BUTTON_EDGE_QUEUE_SIZE = 256;
+struct RawButtonEdge
+{
+  InputBindingKey key;
+  bool pressed;
+  u64 timestamp;
+};
+static std::deque<RawButtonEdge> s_raw_button_edges;
+static std::atomic<bool> s_raw_keyboard_active{false};
+static bool s_raw_button_poll_active = false;
+static std::unordered_set<u64> s_raw_buttons_pressed_this_poll;
+static std::vector<std::pair<InputBindingKey, GenericInputBinding>> s_deferred_raw_button_releases;
+static u64 s_raw_event_timestamp = 0;
 
 // ------------------------------------------------------------------------
 // Hotkeys
@@ -651,6 +674,9 @@ static std::array<const char*, static_cast<u32>(InputSourceType::Count)> s_input
 #endif
   "SDL",
   "RawInput",
+#ifdef _WIN32
+  "SMX",
+#endif
 }};
 
 InputSource* InputManager::GetInputSourceInterface(InputSourceType type)
@@ -683,6 +709,10 @@ bool InputManager::GetInputSourceDefaultEnabled(InputSourceType type)
       return true;
     case InputSourceType::RawInput:
       return false;
+#ifdef _WIN32
+    case InputSourceType::SMX:
+      return true;
+#endif
 
     default:
       return false;
@@ -877,11 +907,76 @@ bool InputManager::IsAxisHandler(const InputEventHandler& handler)
   return std::holds_alternative<InputAxisEventHandler>(handler);
 }
 
+static bool IsRawDigitalButton(InputBindingKey key)
+{
+  if (key.source_type == InputSourceType::RawInput && key.source_subtype == InputSubclass::ControllerButton)
+    return true;
+#ifdef _WIN32
+  if (key.source_type == InputSourceType::SMX && key.source_subtype == InputSubclass::ControllerButton)
+    return true;
+#endif
+  return key.source_type == InputSourceType::Keyboard && s_raw_keyboard_active.load(std::memory_order_relaxed);
+}
+
+static void RecordRawButtonEdge(InputBindingKey key, bool pressed, u64 timestamp)
+{
+  if (s_raw_button_edges.size() >= RAW_BUTTON_EDGE_QUEUE_SIZE)
+    s_raw_button_edges.pop_front();
+  s_raw_button_edges.push_back({key, pressed, timestamp ? timestamp : Common::Timer::GetCurrentValue()});
+}
+
+void InputManager::SetRawKeyboardActive(bool active)
+{
+  s_raw_keyboard_active.store(active, std::memory_order_relaxed);
+}
+
+void InputManager::SetRawEventTimestamp(u64 timestamp)
+{
+  s_raw_event_timestamp = timestamp;
+}
+
+bool InputManager::IsUsingRawKeyboard()
+{
+  return s_raw_keyboard_active.load(std::memory_order_relaxed);
+}
+
+bool InputManager::IsUsingSMX()
+{
+#ifdef _WIN32
+  return static_cast<bool>(s_input_sources[static_cast<u32>(InputSourceType::SMX)]);
+#else
+  return false;
+#endif
+}
+
 bool InputManager::InvokeEvents(InputBindingKey key, float value, GenericInputBinding generic_key)
 {
   // Raw Input emits per-device mouse buttons. Suppress the matching merged Pointer event.
-  if (key.source_type == InputSourceType::Pointer && key.source_subtype == InputSubclass::PointerButton && IsUsingRawInput())
+  // The fullscreen overlay uses Qt pointer buttons, same as before Raw Input existed.
+  if (key.source_type == InputSourceType::Pointer && key.source_subtype == InputSubclass::PointerButton &&
+      IsUsingRawInput() && !FullscreenUI::HasActiveWindow())
+  {
     return false;
+  }
+
+  if (IsRawDigitalButton(key))
+  {
+    const bool pressed = (value > 0.0f);
+    RecordRawButtonEdge(key, pressed, s_raw_event_timestamp);
+    if (s_raw_button_poll_active && !HasHook())
+    {
+      if (pressed)
+      {
+        s_raw_buttons_pressed_this_poll.insert(key.MaskDirection().bits);
+      }
+      else if (s_raw_buttons_pressed_this_poll.contains(key.MaskDirection().bits))
+      {
+        // Keep the press visible for the frame that is about to run.
+        s_deferred_raw_button_releases.emplace_back(key, generic_key);
+        return true;
+      }
+    }
+  }
 
   if (DoEventHook(key, value))
     return true;
@@ -1273,6 +1368,9 @@ void InputManager::SetDefaultSourceConfig(SettingsInterface& si)
   si.SetBoolValue("InputSources", "SDLPS5PlayerLED", false);
   si.SetBoolValue("InputSources", "XInput", false);
   si.SetBoolValue("InputSources", "RawInput", false);
+  si.SetBoolValue("InputSources", "RawKeyboard", false);
+  si.SetBoolValue("InputSources", "SMX", true);
+  si.SetBoolValue("InputSources", "SMXLights", true);
 }
 
 void InputManager::CopyConfiguration(SettingsInterface* dest_si, const SettingsInterface& src_si,
@@ -1424,6 +1522,11 @@ bool InputManager::ReloadDevices()
 
 void InputManager::CloseSources()
 {
+  s_deferred_raw_button_releases.clear();
+  s_raw_buttons_pressed_this_poll.clear();
+  s_raw_button_poll_active = false;
+  SetRawKeyboardActive(false);
+
   for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
   {
     if (s_input_sources[i])
@@ -1434,15 +1537,70 @@ void InputManager::CloseSources()
   }
 }
 
+#ifdef _WIN32
+static constexpr std::string_view s_ddr_lamp_names[8] = {
+  "foot 1p up", "foot 1p left", "foot 1p right", "foot 1p down",
+  "foot 2p up", "foot 2p left", "foot 2p right", "foot 2p down"};
+static s32 s_ddr_lamp_index[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+static bool s_ddr_lamps_resolved = false;
+
+static bool ResolveDDRLampIndices()
+{
+  if (s_ddr_lamps_resolved)
+    return true;
+
+  for (u32 i = 0; i < 8; i++)
+    s_ddr_lamp_index[i] = Arcade::Output::FindIndex(s_ddr_lamp_names[i]);
+
+  s_ddr_lamps_resolved = (s_ddr_lamp_index[0] >= 0);
+  return s_ddr_lamps_resolved;
+}
+#endif
+
 void InputManager::PollSources()
 {
+  for (const auto& [key, generic_key] : s_deferred_raw_button_releases)
+    InvokeEvents(key, 0.0f, generic_key);
+  s_deferred_raw_button_releases.clear();
+
+  s_raw_buttons_pressed_this_poll.clear();
+  s_raw_button_poll_active = true;
+  s_raw_event_timestamp = 0;
+
   for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
   {
     if (s_input_sources[i])
       s_input_sources[i]->PollEvents();
   }
 
+  s_raw_button_poll_active = false;
+  s_raw_event_timestamp = 0;
+
   GenerateRelativeMouseEvents();
+
+#ifdef _WIN32
+  if (InputSource* source = s_input_sources[static_cast<u32>(InputSourceType::SMX)].get())
+  {
+    SMXInputSource* smx = static_cast<SMXInputSource*>(source);
+    const bool valid = System::IsValid();
+    if (!valid)
+      s_ddr_lamps_resolved = false;
+
+    if (!smx->LightsEnabled() || !valid || !ResolveDDRLampIndices())
+    {
+      smx->ReleaseGameLights();
+    }
+    else
+    {
+      s32 values[8] = {};
+      Arcade::Output::GetValuesAt(s_ddr_lamp_index, values);
+      bool lamps[2][4] = {};
+      for (u32 i = 0; i < 8; i++)
+        lamps[i / 4][i % 4] = values[i] != 0;
+      smx->UpdateDDRLights(lamps);
+    }
+  }
+#endif
 }
 
 std::vector<std::pair<std::string, std::string>> InputManager::EnumerateDevices()
@@ -1562,6 +1720,10 @@ bool InputManager::IsInputSourceEnabled(SettingsInterface& si, InputSourceType t
 #if defined(_WIN32) || defined(__linux__)
   if (type == InputSourceType::RawInput)
   {
+#ifdef _WIN32
+    if (si.GetBoolValue("InputSources", "RawKeyboard", false))
+      return true;
+#endif
     static constexpr const char* sections[] = {
       "ArcadeControllerPort1", "ArcadeControllerPort2", "ArcadeControllerPort3", "ArcadeControllerPort4"};
     for (const char* section : sections)
@@ -1613,6 +1775,7 @@ void InputManager::ReloadSources(SettingsInterface& si, std::unique_lock<std::mu
   UpdateInputSourceState(si, settings_lock, InputSourceType::DInput, &InputSource::CreateDInputSource);
   UpdateInputSourceState(si, settings_lock, InputSourceType::XInput, &InputSource::CreateXInputSource);
   UpdateInputSourceState(si, settings_lock, InputSourceType::RawInput, &InputSource::CreateWin32RawInputSource);
+  UpdateInputSourceState(si, settings_lock, InputSourceType::SMX, &InputSource::CreateSMXSource);
 #endif
 #ifdef __linux__
   UpdateInputSourceState(si, settings_lock, InputSourceType::RawInput, &InputSource::CreateEvdevRawInputSource);

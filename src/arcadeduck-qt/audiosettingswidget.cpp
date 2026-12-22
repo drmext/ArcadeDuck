@@ -114,8 +114,8 @@ AudioSettingsWidget::AudioSettingsWidget(SettingsWindow* dialog, QWidget* parent
   dialog->registerWidgetHelp(
     m_ui.audioBackend, tr("Audio Backend"), QStringLiteral("Cubeb"),
     tr("The audio backend determines how frames produced by the emulator are submitted to the host. Cubeb provides the "
-       "lowest latency, if you encounter issues, try the SDL backend. The null backend disables all host audio "
-       "output."));
+       "lowest latency, if you encounter issues, try the SDL backend. WASAPI Exclusive and ASIO are Windows-only and "
+       "need a matching device. The null backend disables all host audio output."));
   dialog->registerWidgetHelp(
     m_ui.lowLatencyBufferMS, tr("Low Latency Target"),
     tr("%1 ms").arg(AudioStreamParameters::DEFAULT_LOW_LATENCY_BUFFER_MS),

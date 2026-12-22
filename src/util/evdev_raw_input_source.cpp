@@ -7,6 +7,9 @@
 
 #include "common/log.h"
 #include "common/string_util.h"
+#include "common/threading.h"
+#include "common/timer.h"
+#include "core/fullscreen_ui.h"
 #include "input_manager.h"
 
 #include <algorithm>
@@ -16,6 +19,8 @@
 #include <libudev.h>
 #include <linux/input.h>
 #include <map>
+#include <poll.h>
+#include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <utility>
@@ -73,7 +78,16 @@ bool EvdevRawInputSource::Initialize(SettingsInterface& si, std::unique_lock<std
   if (!m_monitor)
     WARNING_LOG("Failed to create udev monitor, hotplug is unavailable");
 
-  return OpenDevices();
+  if (!OpenDevices())
+    return false;
+
+  if (!StartInputThread())
+  {
+    Shutdown();
+    return false;
+  }
+
+  return true;
 }
 
 void EvdevRawInputSource::UpdateSettings(SettingsInterface& si, std::unique_lock<std::mutex>& settings_lock)
@@ -82,11 +96,15 @@ void EvdevRawInputSource::UpdateSettings(SettingsInterface& si, std::unique_lock
 
 bool EvdevRawInputSource::ReloadDevices()
 {
-  return OpenDevices();
+  std::lock_guard lock(m_device_mutex);
+  const bool opened = OpenDevices();
+  WakeInputThread();
+  return opened;
 }
 
 void EvdevRawInputSource::Shutdown()
 {
+  StopInputThread();
   CloseDevices();
 
   if (m_monitor)
@@ -103,26 +121,31 @@ void EvdevRawInputSource::Shutdown()
 
 void EvdevRawInputSource::PollEvents()
 {
-  bool reload = false;
-  if (m_monitor)
+  std::lock_guard device_lock(m_device_mutex);
+  if (m_device_reload_pending.exchange(false, std::memory_order_acq_rel))
   {
-    while (struct udev_device* dev = udev_monitor_receive_device(m_monitor))
-    {
-      const char* devnode = udev_device_get_devnode(dev);
-      if (devnode && std::string_view(devnode).starts_with("/dev/input/event"))
-        reload = true;
-      udev_device_unref(dev);
-    }
-  }
-
-  for (MouseState& mouse : m_mice)
-  {
-    if (mouse.fd >= 0 && !ProcessDeviceEvents(mouse))
-      reload = true;
-  }
-
-  if (reload)
     OpenDevices();
+    WakeInputThread();
+  }
+
+  std::vector<QueuedEvent> queued;
+  {
+    std::lock_guard queue_lock(m_queue_mutex);
+    queued.swap(m_queued_events);
+  }
+
+  for (const QueuedEvent& queued_event : queued)
+  {
+    const auto it = std::find_if(m_mice.begin(), m_mice.end(), [&queued_event](const MouseState& mouse) {
+      return mouse.identifier == queued_event.identifier;
+    });
+    if (it == m_mice.end())
+      continue;
+
+    InputManager::SetRawEventTimestamp(queued_event.timestamp);
+    ApplyQueuedEvent(*it, queued_event.event);
+  }
+  InputManager::SetRawEventTimestamp(0);
 }
 
 std::vector<std::pair<std::string, std::string>> EvdevRawInputSource::EnumerateDevices()
@@ -490,74 +513,199 @@ void EvdevRawInputSource::CloseDevices()
   m_mice.clear();
 }
 
-bool EvdevRawInputSource::ProcessDeviceEvents(MouseState& mouse)
+bool EvdevRawInputSource::StartInputThread()
+{
+  m_wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+  if (m_wake_fd < 0)
+  {
+    ERROR_LOG("eventfd() failed: {}", errno);
+    return false;
+  }
+
+  m_input_thread_stop.store(false, std::memory_order_release);
+  m_input_thread = std::thread(&EvdevRawInputSource::InputThreadMain, this);
+  return true;
+}
+
+void EvdevRawInputSource::WakeInputThread()
+{
+  if (m_wake_fd < 0)
+    return;
+
+  const uint64_t wake = 1;
+  if (write(m_wake_fd, &wake, sizeof(wake)) < 0 && errno != EAGAIN)
+    WARNING_LOG("Failed to wake evdev input thread: {}", errno);
+}
+
+void EvdevRawInputSource::StopInputThread()
+{
+  m_input_thread_stop.store(true, std::memory_order_release);
+  WakeInputThread();
+  if (m_input_thread.joinable())
+    m_input_thread.join();
+  if (m_wake_fd >= 0)
+  {
+    close(m_wake_fd);
+    m_wake_fd = -1;
+  }
+
+  std::lock_guard lock(m_queue_mutex);
+  m_queued_events.clear();
+}
+
+void EvdevRawInputSource::InputThreadMain()
+{
+  Threading::SetNameOfCurrentThread("Raw Input");
+
+  while (!m_input_thread_stop.load(std::memory_order_acquire))
+  {
+    std::vector<pollfd> fds;
+    std::vector<std::string> identifiers;
+    {
+      std::lock_guard lock(m_device_mutex);
+      fds.reserve(m_mice.size() + 2);
+      identifiers.reserve(m_mice.size());
+      for (const MouseState& mouse : m_mice)
+      {
+        if (mouse.fd < 0)
+          continue;
+        fds.push_back({mouse.fd, POLLIN, 0});
+        identifiers.push_back(mouse.identifier);
+      }
+    }
+
+    const size_t mouse_count = fds.size();
+    if (m_monitor)
+      fds.push_back({udev_monitor_get_fd(m_monitor), POLLIN, 0});
+    if (m_wake_fd >= 0)
+      fds.push_back({m_wake_fd, POLLIN, 0});
+
+    const int ready = poll(fds.data(), static_cast<nfds_t>(fds.size()), -1);
+    if (ready < 0)
+    {
+      if (errno == EINTR)
+        continue;
+      ERROR_LOG("poll() failed: {}", errno);
+      break;
+    }
+
+    if (m_wake_fd >= 0 && (fds.back().revents & POLLIN))
+    {
+      uint64_t wake = 0;
+      read(m_wake_fd, &wake, sizeof(wake));
+    }
+
+    if (m_monitor)
+    {
+      const size_t monitor_index = mouse_count;
+      if (monitor_index < fds.size() && (fds[monitor_index].revents & POLLIN))
+      {
+        while (struct udev_device* dev = udev_monitor_receive_device(m_monitor))
+        {
+          const char* devnode = udev_device_get_devnode(dev);
+          if (devnode && std::string_view(devnode).starts_with("/dev/input/event"))
+            m_device_reload_pending.store(true, std::memory_order_release);
+          udev_device_unref(dev);
+        }
+      }
+    }
+
+    std::lock_guard lock(m_device_mutex);
+    for (size_t i = 0; i < mouse_count; i++)
+    {
+      if ((fds[i].revents & (POLLIN | POLLERR | POLLHUP)) == 0)
+        continue;
+
+      const auto it = std::find_if(m_mice.begin(), m_mice.end(), [&identifiers, i](const MouseState& mouse) {
+        return mouse.identifier == identifiers[i];
+      });
+      if (it == m_mice.end() || it->fd < 0)
+        continue;
+
+      DrainDeviceEvents(*it);
+    }
+  }
+}
+
+void EvdevRawInputSource::DrainDeviceEvents(MouseState& mouse)
 {
   std::array<struct input_event, 64> events;
   for (;;)
   {
     const ssize_t bytes = read(mouse.fd, events.data(), sizeof(events));
     if (bytes < 0)
-      return (errno == EAGAIN || errno == EINTR);
-    if (bytes == 0)
-      return false;
-
-    const size_t count = static_cast<size_t>(bytes) / sizeof(struct input_event);
-    for (size_t i = 0; i < count; i++)
     {
-      const struct input_event& ev = events[i];
-      switch (ev.type)
+      if (errno != EAGAIN && errno != EINTR)
+        m_device_reload_pending.store(true, std::memory_order_release);
+      return;
+    }
+    if (bytes == 0)
+    {
+      m_device_reload_pending.store(true, std::memory_order_release);
+      return;
+    }
+
+    const u64 timestamp = Common::Timer::GetCurrentValue();
+    const size_t count = static_cast<size_t>(bytes) / sizeof(struct input_event);
+    std::lock_guard lock(m_queue_mutex);
+    for (size_t i = 0; i < count; i++)
+      m_queued_events.push_back({mouse.identifier, timestamp, events[i]});
+  }
+}
+
+void EvdevRawInputSource::ApplyQueuedEvent(MouseState& mouse, const struct input_event& ev)
+{
+  switch (ev.type)
+  {
+    case EV_ABS:
+    {
+      if (ev.code == ABS_X)
       {
-        case EV_ABS:
-        {
-          if (ev.code == ABS_X)
-          {
-            mouse.abs_x = ev.value;
-            mouse.abs_changed = true;
-          }
-          else if (ev.code == ABS_Y)
-          {
-            mouse.abs_y = ev.value;
-            mouse.abs_changed = true;
-          }
-        }
-        break;
-
-        case EV_REL:
-        {
-          if (ev.code == REL_X)
-            mouse.rel_x += ev.value;
-          else if (ev.code == REL_Y)
-            mouse.rel_y += ev.value;
-        }
-        break;
-
-        case EV_KEY:
-        {
-          // Autorepeat (value 2) carries no new state.
-          if (ev.value > 1)
-            break;
-
-          const auto it = std::find(BUTTON_CODES.begin(), BUTTON_CODES.end(), ev.code);
-          if (it != BUTTON_CODES.end())
-          {
-            InputManager::InvokeEvents(
-              MakeRawMouseButtonKey(mouse.button_device_index, static_cast<u32>(it - BUTTON_CODES.begin())),
-              static_cast<float>(ev.value), GenericInputBinding::Unknown);
-          }
-        }
-        break;
-
-        case EV_SYN:
-        {
-          if (ev.code == SYN_REPORT)
-            FlushMotion(mouse);
-        }
-        break;
-
-        default:
-          break;
+        mouse.abs_x = ev.value;
+        mouse.abs_changed = true;
+      }
+      else if (ev.code == ABS_Y)
+      {
+        mouse.abs_y = ev.value;
+        mouse.abs_changed = true;
       }
     }
+    break;
+
+    case EV_REL:
+    {
+      if (ev.code == REL_X)
+        mouse.rel_x += ev.value;
+      else if (ev.code == REL_Y)
+        mouse.rel_y += ev.value;
+    }
+    break;
+
+    case EV_KEY:
+    {
+      // Autorepeat (value 2) carries no new state.
+      if (ev.value > 1)
+        break;
+
+      const auto it = std::find(BUTTON_CODES.begin(), BUTTON_CODES.end(), ev.code);
+      if (it != BUTTON_CODES.end() && !FullscreenUI::HasActiveWindow())
+      {
+        InputManager::InvokeEvents(
+          MakeRawMouseButtonKey(mouse.button_device_index, static_cast<u32>(it - BUTTON_CODES.begin())),
+          static_cast<float>(ev.value), GenericInputBinding::Unknown);
+      }
+    }
+    break;
+
+    case EV_SYN:
+    {
+      if (ev.code == SYN_REPORT)
+        FlushMotion(mouse);
+    }
+    break;
+
+    default:
+      break;
   }
 }
 
@@ -566,15 +714,20 @@ void EvdevRawInputSource::FlushMotion(MouseState& mouse)
   if (mouse.absolute && mouse.abs_changed)
   {
     mouse.abs_changed = false;
-    const float x = static_cast<float>(mouse.abs_x - mouse.min_x) / static_cast<float>(mouse.max_x - mouse.min_x);
-    const float y = static_cast<float>(mouse.abs_y - mouse.min_y) / static_cast<float>(mouse.max_y - mouse.min_y);
-    InputManager::InvokePointerAbsoluteCallbacks(mouse.identifier, x, y);
+    if (!FullscreenUI::HasActiveWindow())
+    {
+      const float x = static_cast<float>(mouse.abs_x - mouse.min_x) / static_cast<float>(mouse.max_x - mouse.min_x);
+      const float y = static_cast<float>(mouse.abs_y - mouse.min_y) / static_cast<float>(mouse.max_y - mouse.min_y);
+      InputManager::InvokePointerAbsoluteCallbacks(mouse.identifier, x, y);
+    }
   }
 
   if (mouse.rel_x != 0 || mouse.rel_y != 0)
   {
     const float dx = static_cast<float>(std::exchange(mouse.rel_x, 0));
     const float dy = static_cast<float>(std::exchange(mouse.rel_y, 0));
+    if (FullscreenUI::HasActiveWindow())
+      return;
     if (dx != 0.0f)
       InputManager::InvokePointerMoveCallbacks(
         mouse.identifier, InputManager::MakePointerAxisKey(mouse.raw_mouse_slot, InputPointerAxis::X), dx);

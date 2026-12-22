@@ -10,6 +10,7 @@
 #include "arcade/arcade_database.h"
 #include "arcade/arcade_machine_handler.h"
 #include "arcade/arcade_save_state.h"
+#include "arcade/systems/konami/system573/konami_system573.h"
 #include "game_list.h"
 #include "gpu.h"
 #include "host.h"
@@ -3107,6 +3108,26 @@ void FullscreenUI::DrawMachineSettingsPage()
   DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MAGIC, "Disable All Enhancements"),
                     FSUI_CSTR("Temporarily disables all enhancements, useful when testing."), "Main",
                     "DisableAllEnhancements", false);
+  DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_COMPACT_DISC, "Ignore CHD SHA-1 Mismatch"),
+                    FSUI_CSTR("Boots games whose CHD SHA-1 does not match the database. Modified discs can start, but "
+                              "dumps are no longer verified. Takes effect the next time a game starts."),
+                    "Arcade", "IgnoreCHDSHA1Mismatch", false);
+
+  bool show_digital_audio_offset = true;
+  if (IsEditingGameSettings(bsi) && s_game_settings_entry)
+  {
+    const Arcade::Database::GameDefinition* game = Arcade::Database::GetGame(s_game_settings_entry->serial);
+    if (!game)
+      game = Arcade::Database::IdentifyGamePath(s_game_settings_entry->path);
+    show_digital_audio_offset = game && KonamiSystem573::GameHasDigitalIO(*game);
+  }
+  if (show_digital_audio_offset)
+  {
+    DrawIntRangeSetting(bsi, FSUI_ICONSTR(ICON_FA_CLOCK, "Digital Audio Offset"),
+                        FSUI_CSTR("Offsets the System 573 digital I/O play counter used by rhythm games. Positive "
+                                  "values delay the chart relative to the song. Takes effect immediately."),
+                        "ArcadeSystem573", "DigitalAudioOffsetMs", 0, -500, 500, "%d ms");
+  }
 
   MenuHeading(FSUI_CSTR("CPU Emulation"));
 
@@ -3718,6 +3739,14 @@ void FullscreenUI::DrawControlsSettingsPage()
     DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MOUSE_POINTER, "Enable Windows Raw Input"),
                       FSUI_CSTR("Enables stable raw mouse and lightgun device identities."), "InputSources", "RawInput",
                       false, true, false);
+    DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_KEYBOARD, "Enable Windows Raw Keyboard"),
+                      FSUI_CSTR("Reads keyboard edges from Raw Input instead of Qt key events."), "InputSources",
+                      "RawKeyboard", false, true, false);
+    DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_TH, "Enable StepManiaX"),
+                      FSUI_CSTR("Reads StepManiaX pads through the SMX SDK."), "InputSources", "SMX", true, true, false);
+    DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_LIGHTBULB, "Enable Lights"),
+                      FSUI_CSTR("Drives StepManiaX panel lights from DDR foot lamps."), "InputSources", "SMXLights", true,
+                      true, false);
 #endif
 
     DrawFloatRangeSetting(bsi, FSUI_ICONSTR(ICON_FA_ARROWS_ALT_H, "Pointer X Scale"),
@@ -5052,7 +5081,7 @@ void FullscreenUI::DrawAudioSettingsPage()
     bsi, FSUI_CSTR("Low Latency Target"),
     FSUI_CSTR("Sets the requested latency target for Low Latency mode. ArcadeDuck automatically raises the effective "
               "buffer when the audio backend or game requires more headroom."),
-    "Audio", "LowLatencyBufferMS", AudioStreamParameters::DEFAULT_LOW_LATENCY_BUFFER_MS, 5, 100, FSUI_CSTR("%d ms"));
+    "Audio", "LowLatencyBufferMS", AudioStreamParameters::DEFAULT_LOW_LATENCY_BUFFER_MS, 2, 100, FSUI_CSTR("%d ms"));
 
   const TinyString stretch_mode_name = GetEffectiveTinyStringSetting(
     bsi, "Audio", "StretchMode", AudioStream::GetStretchModeName(AudioStreamParameters::DEFAULT_STRETCH_MODE));
@@ -7501,6 +7530,7 @@ TRANSLATE_NOOP("FullscreenUI", "Enable Subdirectory Scanning");
 TRANSLATE_NOOP("FullscreenUI", "Enable System Link");
 TRANSLATE_NOOP("FullscreenUI", "Enable VRAM Write Texture Replacement");
 TRANSLATE_NOOP("FullscreenUI", "Enable Windows Raw Input");
+TRANSLATE_NOOP("FullscreenUI", "Enable Windows Raw Keyboard");
 TRANSLATE_NOOP("FullscreenUI", "Enable XInput");
 TRANSLATE_NOOP("FullscreenUI", "Enable debugging when supported by the host's renderer API. Only for developer use.");
 TRANSLATE_NOOP("FullscreenUI", "Enables DirectInput devices.");
@@ -7510,6 +7540,7 @@ TRANSLATE_NOOP("FullscreenUI", "Enables alignment and bus exceptions. Not needed
 TRANSLATE_NOOP("FullscreenUI", "Enables developer-level diagnostic logging for troubleshooting. This can substantially increase log volume.");
 TRANSLATE_NOOP("FullscreenUI", "Enables more precise frame pacing at the cost of battery life.");
 TRANSLATE_NOOP("FullscreenUI", "Enables stable raw mouse and lightgun device identities.");
+TRANSLATE_NOOP("FullscreenUI", "Reads keyboard edges from Raw Input instead of Qt key events.");
 TRANSLATE_NOOP("FullscreenUI", "Enables the network transport used by supported linked arcade hardware. Leave this disabled for normal single-cabinet operation.");
 TRANSLATE_NOOP("FullscreenUI", "Enables the older, less accurate MDEC decoding routines. May be required for old replacement backgrounds to match/load.");
 TRANSLATE_NOOP("FullscreenUI", "Enables the replacement of background textures in supported games.");

@@ -3,6 +3,8 @@
 
 #include "core/arcade/systems/konami/system573/konami_system573_dio.h"
 
+#include "core/host.h"
+
 #include "util/state_wrapper.h"
 
 #include "common/log.h"
@@ -657,7 +659,19 @@ void DigitalIOBoard::UpdatePlayCounter(u64 now)
 u32 DigitalIOBoard::GetPlayCounter(u64 now)
 {
   UpdatePlayCounter(now);
-  return static_cast<u32>(m_counter_ticks * Arcade::MAS3507D::OUTPUT_RATE / m_ticks_per_second);
+  const u32 counter =
+    static_cast<u32>(m_counter_ticks * Arcade::MAS3507D::OUTPUT_RATE / m_ticks_per_second);
+
+  // Rhythm games time the chart from this counter. Subtracting samples delays the chart relative to the song.
+  const s32 offset_ms =
+    std::clamp(Host::GetIntSettingValue("ArcadeSystem573", "DigitalAudioOffsetMs", 0), -500, 500);
+  if (offset_ms == 0)
+    return counter;
+
+  const s32 offset_samples =
+    (offset_ms * static_cast<s32>(Arcade::MAS3507D::OUTPUT_RATE) + (offset_ms >= 0 ? 500 : -500)) / 1000;
+  const s64 reported = static_cast<s64>(counter) - offset_samples;
+  return static_cast<u32>(std::max<s64>(reported, 0));
 }
 
 u16 DigitalIOBoard::ReadRegister(u32 offset, u64 now)

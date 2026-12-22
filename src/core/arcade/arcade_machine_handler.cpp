@@ -559,9 +559,15 @@ public:
           const std::string digest_string = SHA1Digest::DigestToString(digest);
           if (!StringUtil::EqualNoCase(digest_string, disc_media->sha1))
           {
-            Error::SetStringFmt(error, "System 573 {} CD '{}' SHA-1 mismatch.\nGot: {}\nExpected: {}",
-                                disc_role, media_path, digest_string, disc_media->sha1);
-            return false;
+            if (!IgnoreCHDSHA1Mismatch(context.canonical_game_id))
+            {
+              Error::SetStringFmt(error, "System 573 {} CD '{}' SHA-1 mismatch.\nGot: {}\nExpected: {}",
+                                  disc_role, media_path, digest_string, disc_media->sha1);
+              return false;
+            }
+
+            WARNING_LOG("System 573 {} CD '{}' SHA-1 mismatch ignored. Got: {} Expected: {}", disc_role, media_path,
+                        digest_string, disc_media->sha1);
           }
         }
 

@@ -202,6 +202,8 @@ void SDLInputSource::UpdateSettings(SettingsInterface& si, std::unique_lock<std:
     InitializeSubsystem();
     settings_lock.lock();
   }
+
+  SyncSMXHidDevices();
 }
 
 bool SDLInputSource::ReloadDevices()
@@ -343,6 +345,8 @@ void SDLInputSource::PollEvents()
     else
       break;
   }
+
+  SyncSMXHidDevices();
 }
 
 std::vector<std::pair<std::string, std::string>> SDLInputSource::EnumerateDevices()
@@ -604,6 +608,14 @@ bool SDLInputSource::ProcessSDLEvent(const SDL_Event* event)
     case SDL_CONTROLLERDEVICEADDED:
     {
       INFO_LOG("Controller {} inserted", event->cdevice.which);
+#ifdef _WIN32
+      if (InputManager::IsUsingSMX() && SDL_JoystickGetDeviceVendor(event->cdevice.which) == 0x2341 &&
+          SDL_JoystickGetDeviceProduct(event->cdevice.which) == 0x8037)
+      {
+        INFO_LOG("Ignoring StepManiaX HID controller {}; SMX source is active", event->cdevice.which);
+        return true;
+      }
+#endif
       OpenDevice(event->cdevice.which, true);
       return true;
     }
@@ -622,6 +634,14 @@ bool SDLInputSource::ProcessSDLEvent(const SDL_Event* event)
         return false;
 
       INFO_LOG("Joystick {} inserted", event->jdevice.which);
+#ifdef _WIN32
+      if (InputManager::IsUsingSMX() && SDL_JoystickGetDeviceVendor(event->jdevice.which) == 0x2341 &&
+          SDL_JoystickGetDeviceProduct(event->jdevice.which) == 0x8037)
+      {
+        INFO_LOG("Ignoring StepManiaX HID joystick {}; SMX source is active", event->jdevice.which);
+        return true;
+      }
+#endif
       OpenDevice(event->cdevice.which, false);
       return true;
     }
@@ -705,8 +725,61 @@ int SDLInputSource::GetFreePlayerId() const
   return 0;
 }
 
+#ifdef _WIN32
+static bool IsSMXHidDeviceIndex(int index)
+{
+  return SDL_JoystickGetDeviceVendor(index) == 0x2341 && SDL_JoystickGetDeviceProduct(index) == 0x8037;
+}
+
+static bool IsSMXHidJoystick(SDL_Joystick* joystick)
+{
+  return joystick && SDL_JoystickGetVendor(joystick) == 0x2341 && SDL_JoystickGetProduct(joystick) == 0x8037;
+}
+#endif
+
+void SDLInputSource::SyncSMXHidDevices()
+{
+#ifdef _WIN32
+  if (!m_sdl_subsystem_initialized)
+    return;
+
+  if (InputManager::IsUsingSMX())
+  {
+    for (size_t i = 0; i < m_controllers.size();)
+    {
+      if (IsSMXHidJoystick(m_controllers[i].joystick))
+        CloseDevice(m_controllers[i].joystick_id);
+      else
+        i++;
+    }
+    return;
+  }
+
+  const int num_joysticks = SDL_NumJoysticks();
+  for (int i = 0; i < num_joysticks; i++)
+  {
+    if (!IsSMXHidDeviceIndex(i))
+      continue;
+
+    const SDL_JoystickID instance_id = SDL_JoystickGetDeviceInstanceID(i);
+    if (GetControllerDataForJoystickId(instance_id) != m_controllers.end())
+      continue;
+
+    OpenDevice(i, SDL_IsGameController(i));
+  }
+#endif
+}
+
 bool SDLInputSource::OpenDevice(int index, bool is_gamecontroller)
 {
+#ifdef _WIN32
+  if (InputManager::IsUsingSMX() && IsSMXHidDeviceIndex(index))
+  {
+    INFO_LOG("Ignoring StepManiaX HID device {}; SMX source is active", index);
+    return false;
+  }
+#endif
+
   SDL_GameController* gcontroller;
   SDL_Joystick* joystick;
 

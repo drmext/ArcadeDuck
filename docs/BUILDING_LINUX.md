@@ -2,8 +2,9 @@
 
 Ubuntu 24.04 LTS on x86_64 is the reference environment. These steps have
 been verified under WSL2; see [WSL2](#wsl2) for its setup. Windows builds are
-covered in the [Windows build guide](BUILDING_WINDOWS.md), and AppImage and
-Flatpak release packaging in [Linux release packaging](LINUX_PACKAGING.md).
+covered in the [Windows build guide](BUILDING_WINDOWS.md), macOS builds in
+the [macOS build guide](BUILDING_MAC.md), and AppImage and Flatpak release
+packaging in [Linux release packaging](LINUX_PACKAGING.md).
 
 ## Packages
 

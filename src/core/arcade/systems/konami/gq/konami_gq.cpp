@@ -516,8 +516,14 @@ std::optional<GQLoadedContent> LoadGQContent(const char* archive_path,
   const std::string chd_sha1_string = SHA1Digest::DigestToString(chd_sha1);
   if (!StringUtil::EqualNoCase(chd_sha1_string, definition->chd_sha1))
   {
-    Error::SetStringFmt(error, "Konami GQ CHD '{}' SHA-1 mismatch.", content.chd_path);
-    return std::nullopt;
+    if (!Arcade::IgnoreCHDSHA1Mismatch(game.id))
+    {
+      Error::SetStringFmt(error, "Konami GQ CHD '{}' SHA-1 mismatch.", content.chd_path);
+      return std::nullopt;
+    }
+
+    WARNING_LOG("Konami GQ CHD '{}' SHA-1 mismatch ignored. Got: {} Expected: {}", content.chd_path, chd_sha1_string,
+                definition->chd_sha1);
   }
 
   VERBOSE_LOG("KonamiGQ.Content preflight_complete canonical_set='{}' chd_sha1='{}'", definition->set_name,
